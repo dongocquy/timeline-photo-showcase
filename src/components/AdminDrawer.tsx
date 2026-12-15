@@ -15,7 +15,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { QUICK_SAMPLE_PHOTOS, THEME_PALETTE } from '../data/initialEvents';
+import { QUICK_SAMPLE_PHOTOS, THEME_PALETTE } from '../constants/initialEvents';
 import {
   api,
   type AuthStatusResponse,

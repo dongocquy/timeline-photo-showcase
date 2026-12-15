@@ -7,7 +7,7 @@ import { CoverflowStage3D } from './components/CoverflowStage3D';
 import { FullscreenLightbox } from './components/FullscreenLightbox';
 import { InteractiveBottomTimeline } from './components/InteractiveBottomTimeline';
 import { PhotoCard3D } from './components/PhotoCard3D';
-import { INITIAL_EVENTS } from './data/initialEvents';
+import { INITIAL_EVENTS } from './constants/initialEvents';
 import { useFullscreen } from './hooks/useFullscreen';
 import { api, ApiError } from './services/api';
 import type { AddPhotosPayload, TimelineEvent, ViewMode } from './types/timeline';
