@@ -1,0 +1,8 @@
+{
+  "name": "Timeline Photo Showcase",
+  "description": "Triển lãm ảnh sự kiện tương tác 3D theo dòng thời gian, hỗ trợ xem lưới, sân khấu 3D, trình chiếu toàn màn hình và quản trị kho ảnh theo ngày.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

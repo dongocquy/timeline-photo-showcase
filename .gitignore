@@ -1,0 +1,12 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+*.local
+.env*
+!.env.example
+.vscode/*
+!.vscode/extensions.json
+.idea/
