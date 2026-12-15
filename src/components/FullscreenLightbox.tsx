@@ -1,6 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion, type PanInfo } from 'motion/react';
-import { ChevronLeft, ChevronRight, Pause, Play, X } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  X,
+} from 'lucide-react';
 import type { EventPhoto, TimelineEvent } from '../types/timeline';
 import {
   getKenBurnsClass,
@@ -12,6 +20,8 @@ interface FullscreenLightboxProps {
   photos: EventPhoto[];
   event: TimelineEvent;
   initialIndex: number;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
   onClose: () => void;
 }
 
@@ -21,6 +31,8 @@ export const FullscreenLightbox: React.FC<FullscreenLightboxProps> = ({
   photos,
   event,
   initialIndex,
+  isFullscreen,
+  onToggleFullscreen,
   onClose,
 }) => {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
@@ -116,6 +128,20 @@ export const FullscreenLightbox: React.FC<FullscreenLightboxProps> = ({
               )}
             </button>
           )}
+
+          <button
+            type="button"
+            title={isFullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình'}
+            aria-label={isFullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình'}
+            onClick={onToggleFullscreen}
+            className="w-10 h-10 rounded-full ios-glass flex items-center justify-center text-white/90 hover:text-white hover:scale-105 active:scale-95 transition-all cursor-pointer"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-4 h-4" />
+            ) : (
+              <Maximize2 className="w-4 h-4" />
+            )}
+          </button>
 
           <button
             type="button"

@@ -1,20 +1,55 @@
-import type { QuickSamplePhoto, TimelineEvent } from '../types/timeline';
+export type UserRole = 'admin' | 'editor';
 
-export const STORAGE_KEY = 'timeline_photo_showcase_v1';
+export interface PublicUser {
+  id: string;
+  username: string;
+  role: UserRole;
+  createdAt: string;
+}
 
-export const FALLBACK_PHOTO_URL =
-  'https://images.unsplash.com/photo-1540575467063-178a50c2df87?auto=format&fit=crop&w=1200&q=80';
+export const normalizeUsername = (raw: unknown): string => {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().toLowerCase();
+};
 
-export const THEME_PALETTE: string[] = [
-  '#38bdf8',
-  '#a855f7',
-  '#10b981',
-  '#f59e0b',
-  '#f43f5e',
-  '#06b6d4',
-];
+export const validateUsername = (
+  raw: unknown
+): { ok: true; username: string } | { ok: false; error: string } => {
+  const normalized = normalizeUsername(raw);
+  if (!/^[a-z0-9._-]{2,32}$/.test(normalized)) {
+    return {
+      ok: false,
+      error:
+        'Tên đăng nhập dài 2–32 ký tự, chỉ gồm chữ thường không dấu, số và . _ -',
+    };
+  }
+  return { ok: true, username: normalized };
+};
 
-export const INITIAL_EVENTS: TimelineEvent[] = [
+export interface SharedPhoto {
+  id: string;
+  url: string;
+  caption: string;
+}
+
+export interface SharedEvent {
+  id: string;
+  date: string;
+  title: string;
+  location: string;
+  themeColor: string;
+  photos: SharedPhoto[];
+}
+
+export interface AddPhotosInput {
+  date: string;
+  title: string;
+  location: string;
+  themeColor: string;
+  photos: SharedPhoto[];
+}
+
+export const INITIAL_EVENTS_SEED: SharedEvent[] = [
   {
     id: 'evt-2026-01-15',
     date: '2026-01-15',
@@ -133,21 +168,118 @@ export const INITIAL_EVENTS: TimelineEvent[] = [
   },
 ];
 
-export const QUICK_SAMPLE_PHOTOS: QuickSamplePhoto[] = [
-  {
-    url: 'https://images.unsplash.com/photo-1504384308090-c894fdcc538d?auto=format&fit=crop&w=1400&q=85',
-    caption: 'Không gian làm việc sáng tạo và đổi mới công nghệ',
-  },
-  {
-    url: 'https://images.unsplash.com/photo-1556761175-5973dc0f32e7?auto=format&fit=crop&w=1400&q=85',
-    caption: 'Lễ ký kết hợp tác chiến lược toàn diện',
-  },
-  {
-    url: 'https://images.unsplash.com/photo-1560439514-4e9645039924?auto=format&fit=crop&w=1400&q=85',
-    caption: 'Diễn giả chia sẻ tầm nhìn tại diễn đàn lãnh đạo',
-  },
-  {
-    url: 'https://images.unsplash.com/photo-1519671482749-fd09be7ccebf?auto=format&fit=crop&w=1400&q=85',
-    caption: 'Khoảnh khắc chúc mừng thành công rực rỡ của đội ngũ',
-  },
-];
+const SAFE_DATA_IMAGE_PREFIX = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
+const MAX_SINGLE_PHOTO_URL_LEN = 1_500_000;
+const MAX_TOTAL_PHOTOS_PAYLOAD_LEN = 10_000_000;
+
+const isValidCalendarDate = (dateStr: string): boolean => {
+  if (!DATE_REGEX.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+};
+
+export const isValidPhotoUrl = (raw: unknown): raw is string => {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_SINGLE_PHOTO_URL_LEN) return false;
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+  if (SAFE_DATA_IMAGE_PREFIX.test(trimmed)) return true;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.startsWith('/\\')) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+};
+
+export const validateAddPhotosPayload = (
+  body: unknown
+): { ok: true; data: AddPhotosInput } | { ok: false; error: string } => {
+  if (!body || typeof body !== 'object') {
+    return { ok: false, error: 'Dữ liệu gửi lên không hợp lệ.' };
+  }
+  const obj = body as Record<string, unknown>;
+  const date = typeof obj.date === 'string' ? obj.date.trim() : '';
+  if (!isValidCalendarDate(date)) {
+    return { ok: false, error: 'Ngày sự kiện không hợp lệ (định dạng YYYY-MM-DD).' };
+  }
+
+  const title =
+    typeof obj.title === 'string' && obj.title.trim()
+      ? obj.title.trim().slice(0, 160)
+      : `Sự Kiện Ngày ${date}`;
+
+  const location =
+    typeof obj.location === 'string' && obj.location.trim()
+      ? obj.location.trim().slice(0, 160)
+      : 'Việt Nam';
+
+  const themeColor =
+    typeof obj.themeColor === 'string' && HEX_COLOR_REGEX.test(obj.themeColor)
+      ? obj.themeColor
+      : '#38bdf8';
+
+  if (!Array.isArray(obj.photos) || obj.photos.length === 0) {
+    return { ok: false, error: 'Vui lòng cung cấp ít nhất một ảnh hợp lệ.' };
+  }
+  if (obj.photos.length > 30) {
+    return { ok: false, error: 'Tối đa 30 ảnh trong một lần lưu.' };
+  }
+
+  const sanitizedPhotos: SharedPhoto[] = [];
+  let totalUrlLength = 0;
+
+  for (let i = 0; i < obj.photos.length; i++) {
+    const item = obj.photos[i] as Record<string, unknown>;
+    if (!item || !isValidPhotoUrl(item.url)) {
+      return {
+        ok: false,
+        error: 'Một trong các đường dẫn ảnh không hợp lệ hoặc không được hỗ trợ.',
+      };
+    }
+    const cleanUrl = item.url.trim();
+    totalUrlLength += cleanUrl.length;
+    if (totalUrlLength > MAX_TOTAL_PHOTOS_PAYLOAD_LEN) {
+      return {
+        ok: false,
+        error: 'Tổng dung lượng ảnh trong một lần lưu vượt quá giới hạn cho phép.',
+      };
+    }
+
+    const caption =
+      typeof item.caption === 'string'
+        ? item.caption.trim().slice(0, 280)
+        : 'Khoảnh khắc sự kiện';
+    const rawId =
+      typeof item.id === 'string' && /^[a-zA-Z0-9_-]{3,80}$/.test(item.id)
+        ? item.id
+        : `p-${Date.now()}-${i}`;
+    sanitizedPhotos.push({
+      id: rawId,
+      url: cleanUrl,
+      caption,
+    });
+  }
+
+  return {
+    ok: true,
+    data: {
+      date,
+      title,
+      location,
+      themeColor,
+      photos: sanitizedPhotos,
+    },
+  };
+};

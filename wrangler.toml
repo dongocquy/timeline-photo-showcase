@@ -1,0 +1,11 @@
+name = "timeline-photo-showcase"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "dist"
+
+# Create your D1 database with:
+#   npx wrangler d1 create timeline-photo-db
+# Then replace database_id below with the UUID printed by Wrangler.
+[[d1_databases]]
+binding = "DB"
+database_name = "timeline-photo-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"

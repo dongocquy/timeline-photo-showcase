@@ -1,33 +1,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Plus } from 'lucide-react';
+import { Maximize2, Minimize2, Plus } from 'lucide-react';
 import { AdminDrawer } from './components/AdminDrawer';
 import { CinemaReelStage } from './components/CinemaReelStage';
 import { CoverflowStage3D } from './components/CoverflowStage3D';
 import { FullscreenLightbox } from './components/FullscreenLightbox';
 import { InteractiveBottomTimeline } from './components/InteractiveBottomTimeline';
 import { PhotoCard3D } from './components/PhotoCard3D';
-import { INITIAL_EVENTS, STORAGE_KEY } from './data/initialEvents';
+import { INITIAL_EVENTS } from './data/initialEvents';
+import { useFullscreen } from './hooks/useFullscreen';
+import { api, ApiError } from './services/api';
 import type { AddPhotosPayload, TimelineEvent, ViewMode } from './types/timeline';
 import { formatVietnameseDate } from './utils/date';
 
 const sortEventsAscending = (list: TimelineEvent[]): TimelineEvent[] =>
   [...list].sort((a, b) => a.date.localeCompare(b.date));
-
-const loadInitialEvents = (): TimelineEvent[] => {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return sortEventsAscending(parsed as TimelineEvent[]);
-      }
-    }
-  } catch (err) {
-    console.error('Lỗi đọc dữ liệu localStorage:', err);
-  }
-  return sortEventsAscending(INITIAL_EVENTS);
-};
 
 const VIEW_MODES: { id: ViewMode; label: string }[] = [
   { id: 'cinema', label: 'Ký Ức' },
@@ -36,11 +23,16 @@ const VIEW_MODES: { id: ViewMode; label: string }[] = [
 ];
 
 export default function App() {
-  const [events, setEvents] = useState<TimelineEvent[]>(loadInitialEvents);
+  const [events, setEvents] = useState<TimelineEvent[]>(() =>
+    sortEventsAscending(INITIAL_EVENTS)
+  );
   const [selectedEventId, setSelectedEventId] = useState<string>(() => {
-    const initial = loadInitialEvents();
+    const initial = sortEventsAscending(INITIAL_EVENTS);
     return initial[initial.length - 1]?.id || '';
   });
+
+  // Admin session Bearer token kept strictly in React memory (never persisted to localStorage)
+  const [authToken, setAuthToken] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<ViewMode>('cinema');
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
@@ -49,19 +41,33 @@ export default function App() {
 
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-  const [storageWarning, setStorageWarning] = useState('');
+  const [noticeBanner, setNoticeBanner] = useState('');
 
+  const { isFullscreen, isChromeVisible, toggleFullscreen } = useFullscreen();
+
+  // Load persisted events from backend API (/api/events -> local JSON in dev, Cloudflare D1 in prod)
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(events));
-      setStorageWarning('');
-    } catch (err) {
-      console.error('Không thể lưu vào localStorage:', err);
-      setStorageWarning(
-        'Bộ nhớ trình duyệt đã đầy — hãy xóa bớt ảnh tải từ máy hoặc dùng link URL ảnh.'
-      );
-    }
-  }, [events]);
+    let cancelled = false;
+    api
+      .getEvents()
+      .then(({ events: remoteEvents }) => {
+        if (cancelled || !Array.isArray(remoteEvents) || remoteEvents.length === 0) {
+          return;
+        }
+        const sorted = sortEventsAscending(remoteEvents);
+        setEvents(sorted);
+        setSelectedEventId((prev) =>
+          sorted.some((e) => e.id === prev) ? prev : sorted[sorted.length - 1].id
+        );
+      })
+      .catch(() => {
+        // Keep seeded events visible if API is temporarily unavailable
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const currentEvent = useMemo<TimelineEvent>(() => {
     return (
@@ -86,10 +92,9 @@ export default function App() {
     setActivePhotoIndex(index);
   }, []);
 
-  // Keyboard arrow stepping for Cinema & 3D modes
+  // Keyboard shortcuts: Arrow stepping & 'F' to toggle Fullscreen
   useEffect(() => {
-    if (lightboxIndex !== null || isAdminOpen || currentPhotos.length <= 1) return;
-    if (viewMode === 'grid') return;
+    if (isAdminOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -101,6 +106,17 @@ export default function App() {
       ) {
         return;
       }
+
+      if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        toggleFullscreen();
+        return;
+      }
+
+      if (lightboxIndex !== null || viewMode === 'grid' || currentPhotos.length <= 1) {
+        return;
+      }
+
       if (e.key === 'ArrowRight') {
         handleSelectPhotoIndex((safePhotoIndex + 1) % currentPhotos.length, 1);
       } else if (e.key === 'ArrowLeft') {
@@ -120,93 +136,94 @@ export default function App() {
     currentPhotos.length,
     safePhotoIndex,
     handleSelectPhotoIndex,
+    toggleFullscreen,
   ]);
 
-  const handleAddPhotosToEvent = ({
-    date,
-    title,
-    location,
-    themeColor,
-    photos,
-  }: AddPhotosPayload) => {
-    const existing = events.find((e) => e.date === date);
-    const targetId = existing ? existing.id : `evt-${date}-${Date.now()}`;
-
-    setEvents((prev) => {
-      const existingIdx = prev.findIndex((e) => e.date === date);
-      let updated: TimelineEvent[];
-
-      if (existingIdx > -1) {
-        updated = prev.map((evt, i) =>
-          i === existingIdx
-            ? {
-                ...evt,
-                title: title || evt.title,
-                location: location || evt.location,
-                themeColor: themeColor || evt.themeColor,
-                photos: [...evt.photos, ...photos],
-              }
-            : evt
-        );
-      } else {
-        updated = [
-          ...prev,
-          {
-            id: targetId,
-            date,
-            title,
-            location,
-            themeColor,
-            photos,
-          },
-        ];
-      }
-
-      return sortEventsAscending(updated);
-    });
-
-    setSelectedEventId(targetId);
-  };
-
-  const handleDeletePhoto = (eventId: string, photoId: string) => {
-    const updated = events
-      .map((evt) =>
-        evt.id === eventId
-          ? { ...evt, photos: evt.photos.filter((p) => p.id !== photoId) }
-          : evt
-      )
-      .filter((evt) => evt.photos.length > 0);
-
-    if (updated.length === 0) return;
-
-    setEvents(updated);
-    if (!updated.some((e) => e.id === selectedEventId)) {
-      setSelectedEventId(updated[updated.length - 1].id);
-    } else if (eventId === currentEvent.id) {
-      const remainingCount =
-        updated.find((e) => e.id === eventId)?.photos.length ?? 1;
-      setActivePhotoIndex((prev) => Math.min(prev, Math.max(0, remainingCount - 1)));
+  const handleApiError = (err: unknown): never => {
+    if (err instanceof ApiError && err.status === 401) {
+      setAuthToken(null);
     }
+    throw err;
   };
 
-  const handleDeleteEvent = (eventId: string) => {
-    if (events.length <= 1) return;
-    const filtered = events.filter((e) => e.id !== eventId);
-    setEvents(filtered);
-    if (selectedEventId === eventId) {
-      setSelectedEventId(filtered[filtered.length - 1].id);
+  const handleAddPhotosToEvent = async (payload: AddPhotosPayload) => {
+    if (!authToken) {
+      throw new ApiError('Vui lòng xác thực OTP trước khi lưu ảnh.', 401);
     }
-  };
-
-  const handleResetDefault = () => {
-    const sorted = sortEventsAscending(INITIAL_EVENTS);
-    setEvents(sorted);
-    setSelectedEventId(sorted[sorted.length - 1].id);
-    setStorageWarning('');
     try {
-      localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage removal errors
+      const { events: updated, targetEventId } = await api.addPhotosToEvent(
+        payload,
+        authToken
+      );
+      const sorted = sortEventsAscending(updated);
+      setEvents(sorted);
+      setSelectedEventId(targetEventId);
+      setNoticeBanner('');
+    } catch (err) {
+      handleApiError(err);
+    }
+  };
+
+  const handleDeletePhoto = async (eventId: string, photoId: string) => {
+    if (!authToken) return;
+    try {
+      const { events: updated } = await api.deletePhoto(
+        eventId,
+        photoId,
+        authToken
+      );
+      const sorted = sortEventsAscending(updated);
+      setEvents(sorted);
+      if (!sorted.some((e) => e.id === selectedEventId)) {
+        setSelectedEventId(sorted[sorted.length - 1]?.id || '');
+      } else if (eventId === currentEvent.id) {
+        const remainingCount =
+          sorted.find((e) => e.id === eventId)?.photos.length ?? 1;
+        setActivePhotoIndex((prev) =>
+          Math.min(prev, Math.max(0, remainingCount - 1))
+        );
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuthToken(null);
+      } else if (err instanceof Error) {
+        setNoticeBanner(err.message);
+      }
+    }
+  };
+
+  const handleDeleteEvent = async (eventId: string) => {
+    if (!authToken || events.length <= 1) return;
+    try {
+      const { events: updated } = await api.deleteEvent(eventId, authToken);
+      const sorted = sortEventsAscending(updated);
+      setEvents(sorted);
+      if (selectedEventId === eventId) {
+        setSelectedEventId(sorted[sorted.length - 1]?.id || '');
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuthToken(null);
+      } else if (err instanceof Error) {
+        setNoticeBanner(err.message);
+      }
+    }
+  };
+
+  const handleResetDefault = async () => {
+    if (!authToken) return;
+    try {
+      const { events: updated } = await api.resetEvents(authToken);
+      const sorted = sortEventsAscending(updated);
+      setEvents(sorted);
+      setSelectedEventId(sorted[sorted.length - 1]?.id || '');
+      setNoticeBanner('');
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuthToken(null);
+      } else if (err instanceof Error) {
+        setNoticeBanner(err.message);
+      }
     }
   };
 
@@ -244,8 +261,15 @@ export default function App() {
         </div>
       )}
 
-      {/* Whisper-quiet iOS / visionOS Floating Top Bar */}
-      <header className="fixed top-0 inset-x-0 z-30 pointer-events-none">
+      {/* Whisper-quiet iOS / visionOS Floating Top Bar (auto-hides gracefully in Fullscreen) */}
+      <motion.header
+        animate={{
+          opacity: isChromeVisible || isAdminOpen ? 1 : 0,
+          y: isChromeVisible || isAdminOpen ? 0 : -16,
+        }}
+        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+        className="fixed top-0 inset-x-0 z-30 pointer-events-none"
+      >
         <div className="max-w-[1680px] mx-auto px-4 sm:px-8 pt-4 sm:pt-5 flex items-center justify-between gap-4">
           {/* Zone 1: Clean single-line wordmark */}
           <a
@@ -272,7 +296,9 @@ export default function App() {
                   type="button"
                   onClick={() => setViewMode(item.id)}
                   className={`relative px-3.5 sm:px-4 py-1.5 rounded-full text-xs font-medium transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer ${
-                    active ? 'text-zinc-950 font-semibold' : 'text-white/75 hover:text-white'
+                    active
+                      ? 'text-zinc-950 font-semibold'
+                      : 'text-white/75 hover:text-white'
                   }`}
                 >
                   {active && (
@@ -288,26 +314,44 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: Single whisper-clean floating glass '+' button for Admin */}
-          <button
-            type="button"
-            title="Quản trị ảnh"
-            aria-label="Quản trị ảnh"
-            onClick={() => setIsAdminOpen(true)}
-            className="pointer-events-auto w-9 h-9 sm:w-10 sm:h-10 rounded-full ios-glass flex items-center justify-center text-white/90 hover:text-white hover:scale-105 active:scale-95 transition-all shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4 sm:w-5 sm:h-5" />
-          </button>
+          {/* Zone 3: Minimal floating glass actions (Fullscreen + Admin) */}
+          <div className="pointer-events-auto flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              title={
+                isFullscreen ? 'Thoát toàn màn hình (Esc)' : 'Toàn màn hình (F)'
+              }
+              aria-label={isFullscreen ? 'Thoát toàn màn hình' : 'Toàn màn hình'}
+              onClick={toggleFullscreen}
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-full ios-glass flex items-center justify-center text-white/90 hover:text-white hover:scale-105 active:scale-95 transition-all cursor-pointer"
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              title="Quản trị ảnh"
+              aria-label="Quản trị ảnh"
+              onClick={() => setIsAdminOpen(true)}
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-full ios-glass flex items-center justify-center text-white/90 hover:text-white hover:scale-105 active:scale-95 transition-all cursor-pointer"
+            >
+              <Plus className="w-4 h-4 sm:w-5 sm:h-5" />
+            </button>
+          </div>
         </div>
 
-        {storageWarning && (
+        {noticeBanner && (
           <div className="max-w-lg mx-auto mt-3 px-4">
             <div className="pointer-events-auto px-4 py-2 rounded-full ios-glass text-amber-200 text-xs text-center">
-              {storageWarning}
+              {noticeBanner}
             </div>
           </div>
         )}
-      </header>
+      </motion.header>
 
       {/* Main Content Stage */}
       <main id="stage" className="relative z-10 w-full">
@@ -400,12 +444,21 @@ export default function App() {
         </AnimatePresence>
       </main>
 
-      {/* Airy iPhone-Style Floating Bottom Timeline Pill */}
-      <InteractiveBottomTimeline
-        events={events}
-        selectedEventId={currentEvent.id}
-        onSelectEvent={(id) => setSelectedEventId(id)}
-      />
+      {/* Airy iPhone-Style Floating Bottom Timeline Pill (auto-hides gracefully in Fullscreen) */}
+      <motion.div
+        animate={{
+          opacity: isChromeVisible || isAdminOpen ? 1 : 0,
+          y: isChromeVisible || isAdminOpen ? 0 : 20,
+        }}
+        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+        className={isChromeVisible || isAdminOpen ? '' : 'pointer-events-none'}
+      >
+        <InteractiveBottomTimeline
+          events={events}
+          selectedEventId={currentEvent.id}
+          onSelectEvent={(id) => setSelectedEventId(id)}
+        />
+      </motion.div>
 
       {/* Fullscreen Swipeable Lightbox */}
       <AnimatePresence>
@@ -414,16 +467,20 @@ export default function App() {
             photos={currentPhotos}
             event={currentEvent}
             initialIndex={lightboxIndex}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={toggleFullscreen}
             onClose={() => setLightboxIndex(null)}
           />
         )}
       </AnimatePresence>
 
-      {/* Admin Drawer */}
+      {/* Authenticator-Protected Admin Drawer */}
       <AdminDrawer
         isOpen={isAdminOpen}
         onClose={() => setIsAdminOpen(false)}
         events={events}
+        authToken={authToken}
+        onAuthTokenChange={setAuthToken}
         onAddPhotosToEvent={handleAddPhotosToEvent}
         onDeletePhoto={handleDeletePhoto}
         onDeleteEvent={handleDeleteEvent}

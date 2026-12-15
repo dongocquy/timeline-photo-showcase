@@ -5,25 +5,37 @@ import {
   FolderPlus,
   Image as ImageIcon,
   Link as LinkIcon,
+  Loader2,
+  LogOut,
   Plus,
   RotateCcw,
   ShieldCheck,
   Trash2,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import { QUICK_SAMPLE_PHOTOS, THEME_PALETTE } from '../data/initialEvents';
+import {
+  api,
+  type AuthStatusResponse,
+  type PublicUser,
+} from '../services/api';
 import type { AddPhotosPayload, EventPhoto, TimelineEvent } from '../types/timeline';
 import { formatVietnameseDate, isSafeImageUrl } from '../utils/date';
+import { AdminAuthGate } from './AdminAuthGate';
+import { EditorManagerPanel } from './EditorManagerPanel';
 
 interface AdminDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   events: TimelineEvent[];
-  onAddPhotosToEvent: (payload: AddPhotosPayload) => void;
-  onDeletePhoto: (eventId: string, photoId: string) => void;
-  onDeleteEvent: (eventId: string) => void;
-  onResetDefault: () => void;
+  authToken: string | null;
+  onAuthTokenChange: (token: string | null) => void;
+  onAddPhotosToEvent: (payload: AddPhotosPayload) => Promise<void>;
+  onDeletePhoto: (eventId: string, photoId: string) => Promise<void>;
+  onDeleteEvent: (eventId: string) => Promise<void>;
+  onResetDefault: () => Promise<void>;
 }
 
 const compressImageFile = (file: File): Promise<string> =>
@@ -61,11 +73,17 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
   isOpen,
   onClose,
   events,
+  authToken,
+  onAuthTokenChange,
   onAddPhotosToEvent,
   onDeletePhoto,
   onDeleteEvent,
   onResetDefault,
 }) => {
+  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
+  const [checkingAuth, setCheckingAuth] = useState(false);
+  const [activeTab, setActiveTab] = useState<'photos' | 'editors'>('photos');
+
   const [dateInput, setDateInput] = useState('2026-12-15');
   const [eventTitle, setEventTitle] = useState('');
   const [eventLocation, setEventLocation] = useState('');
@@ -73,9 +91,45 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
   const [urlInput, setUrlInput] = useState('');
   const [captionInput, setCaptionInput] = useState('');
   const [stagedPhotos, setStagedPhotos] = useState<EventPhoto[]>([]);
+  const [saving, setSaving] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState('');
   const [errorFeedback, setErrorFeedback] = useState('');
   const [manageDateFilter, setManageDateFilter] = useState('ALL');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    setCheckingAuth(true);
+    setErrorFeedback('');
+
+    api
+      .getAuthStatus(authToken)
+      .then((status) => {
+        if (cancelled) return;
+        setAuthStatus(status);
+        if (!status.authenticated && authToken) {
+          onAuthTokenChange(null);
+        }
+        if (status.user?.role !== 'admin') {
+          setActiveTab('photos');
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setErrorFeedback(
+          err instanceof Error
+            ? err.message
+            : 'Không thể kết nối máy chủ xác thực.'
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingAuth(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, authToken, onAuthTokenChange]);
 
   useEffect(() => {
     const existing = events.find((e) => e.date === dateInput);
@@ -88,6 +142,34 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
       setEventLocation('');
     }
   }, [dateInput, events]);
+
+  const handleAuthenticated = (token: string, user: PublicUser) => {
+    onAuthTokenChange(token);
+    setAuthStatus((prev) => ({
+      configured: true,
+      authenticated: true,
+      user,
+      hasMultipleUsers: prev?.hasMultipleUsers ?? false,
+      storageMode: prev?.storageMode ?? 'local-json',
+    }));
+    if (user.role !== 'admin') {
+      setActiveTab('photos');
+    }
+  };
+
+  const handleLogout = () => {
+    const tokenToRevoke = authToken;
+    onAuthTokenChange(null);
+    setActiveTab('photos');
+    setAuthStatus((prev) =>
+      prev ? { ...prev, authenticated: false, user: null } : null
+    );
+    if (tokenToRevoke) {
+      void api.logout(tokenToRevoke).catch(() => {
+        // Token already cleared from memory
+      });
+    }
+  };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -127,7 +209,9 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
 
     const validUrls = urls.filter(isSafeImageUrl);
     if (validUrls.length === 0) {
-      setErrorFeedback('Vui lòng nhập đường dẫn ảnh hợp lệ bắt đầu bằng https:// hoặc http://');
+      setErrorFeedback(
+        'Vui lòng nhập đường dẫn ảnh hợp lệ bắt đầu bằng https:// hoặc http://'
+      );
       return;
     }
 
@@ -142,25 +226,38 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
     setCaptionInput('');
   };
 
-  const handleSaveAll = () => {
-    if (!dateInput || stagedPhotos.length === 0) return;
-    onAddPhotosToEvent({
-      date: dateInput,
-      title: eventTitle.trim() || `Sự Kiện Ngày ${formatVietnameseDate(dateInput)}`,
-      location: eventLocation.trim() || 'Việt Nam',
-      themeColor: selectedColor,
-      photos: stagedPhotos,
-    });
-    setStagedPhotos([]);
+  const handleSaveAll = async () => {
+    if (!dateInput || stagedPhotos.length === 0 || saving) return;
+    setSaving(true);
     setErrorFeedback('');
-    setSaveFeedback('Đã lưu thành công và cập nhật lên Timeline!');
-    window.setTimeout(() => setSaveFeedback(''), 3000);
+    try {
+      await onAddPhotosToEvent({
+        date: dateInput,
+        title: eventTitle.trim() || `Sự Kiện Ngày ${formatVietnameseDate(dateInput)}`,
+        location: eventLocation.trim() || 'Việt Nam',
+        themeColor: selectedColor,
+        photos: stagedPhotos,
+      });
+      setStagedPhotos([]);
+      setSaveFeedback('Đã lưu thành công và đồng bộ lên Timeline!');
+      window.setTimeout(() => setSaveFeedback(''), 3000);
+    } catch (err) {
+      setErrorFeedback(
+        err instanceof Error ? err.message : 'Không thể lưu ảnh lúc này.'
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const filteredEvents =
     manageDateFilter === 'ALL'
       ? [...events].reverse()
       : events.filter((e) => e.id === manageDateFilter);
+
+  const isUnlocked = Boolean(authStatus?.authenticated && authToken);
+  const currentUser = authStatus?.user ?? null;
+  const isAdmin = currentUser?.role === 'admin';
 
   return (
     <AnimatePresence>
@@ -171,7 +268,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             onClick={onClose}
-            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm"
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm"
           />
 
           <motion.aside
@@ -179,392 +276,446 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
             animate={{ x: 0 }}
             exit={{ x: '100%' }}
             transition={{ type: 'spring', stiffness: 280, damping: 28 }}
-            className="fixed top-0 right-0 bottom-0 z-50 w-full max-w-2xl bg-slate-900/95 backdrop-blur-2xl border-l border-white/15 shadow-2xl flex flex-col overflow-hidden"
+            className="fixed top-0 right-0 bottom-0 z-50 w-full max-w-2xl bg-zinc-950/95 backdrop-blur-2xl border-l border-white/12 shadow-2xl flex flex-col overflow-hidden"
           >
-            {/* Admin Header */}
-            <div className="px-6 py-5 border-b border-white/10 flex items-center justify-between bg-slate-950/60">
+            {/* Header */}
+            <div className="px-6 py-5 border-b border-white/10 flex items-center justify-between bg-black/40">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-400 shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center text-white shrink-0">
                   <ShieldCheck className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-white">
-                    Quản Trị Dòng Thời Gian & Sự Kiện
+                  <h2 className="text-base sm:text-lg font-semibold text-white">
+                    Quản Trị Ảnh & Sự Kiện
                   </h2>
-                  <p className="text-xs text-slate-400">
-                    Thêm ảnh theo ngày, tự động đồng bộ lên Timeline trình chiếu
+                  <p className="text-xs text-zinc-400">
+                    {isUnlocked && currentUser
+                      ? `${currentUser.username} · ${currentUser.role === 'admin' ? 'Admin' : 'Editor'}`
+                      : authStatus?.configured
+                        ? 'Yêu cầu mã OTP để truy cập'
+                        : 'Cài đặt bảo mật lần đầu'}
                   </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
-                <motion.button
-                  type="button"
-                  whileHover={{ scale: 1.04 }}
-                  whileTap={{ scale: 0.95 }}
-                  onClick={onResetDefault}
-                  title="Khôi phục dữ liệu mẫu ban đầu"
-                  className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/15 text-xs font-medium text-slate-300 border border-white/10 flex items-center gap-1.5 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" /> Dữ liệu mẫu
-                </motion.button>
+                {isUnlocked && isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => void onResetDefault()}
+                    title="Khôi phục dữ liệu mẫu"
+                    className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/12 text-xs font-medium text-zinc-300 border border-white/10 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Dữ liệu mẫu
+                  </button>
+                )}
 
-                <motion.button
+                {isUnlocked && (
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    title="Đăng xuất"
+                    className="p-2 rounded-xl bg-white/5 hover:bg-white/12 text-zinc-300 hover:text-white border border-white/10 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                  </button>
+                )}
+
+                <button
                   type="button"
-                  whileHover={{ scale: 1.08, rotate: 90 }}
-                  whileTap={{ scale: 0.92 }}
                   onClick={onClose}
                   aria-label="Đóng quản trị"
-                  className="p-2 rounded-xl bg-white/10 hover:bg-rose-500 text-white transition-colors cursor-pointer"
+                  className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
                 >
                   <X className="w-5 h-5" />
-                </motion.button>
+                </button>
               </div>
             </div>
 
-            {/* Scrollable Body */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-7">
-              {/* Section 1: Add photos by date */}
-              <div className="rounded-2xl bg-slate-950/70 border border-white/10 p-5 space-y-4">
-                <div className="flex items-center gap-2 text-amber-400 font-bold text-sm uppercase tracking-wider">
-                  <FolderPlus className="w-4 h-4" />
-                  <span>1. Nhập Ngày & Thông Tin Sự Kiện</span>
+            {/* Admin-only Segmented Tab Switcher (Photos vs Editors) */}
+            {isUnlocked && isAdmin && (
+              <div className="px-6 pt-4 pb-2 border-b border-white/[0.06]">
+                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('photos')}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                      activeTab === 'photos'
+                        ? 'bg-white text-zinc-950 font-semibold'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <ImageIcon className="w-3.5 h-3.5" /> Kho ảnh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('editors')}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                      activeTab === 'editors'
+                        ? 'bg-white text-zinc-950 font-semibold'
+                        : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" /> Biên tập viên
+                  </button>
                 </div>
+              </div>
+            )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Chọn ngày diễn ra sự kiện *
-                    </label>
-                    <input
-                      type="date"
-                      value={dateInput}
-                      onChange={(e) => setDateInput(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/15 text-white text-sm focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25 transition-all"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Màu ánh sáng chủ đạo sự kiện
-                    </label>
-                    <div className="flex items-center gap-2.5 h-[42px]">
-                      {THEME_PALETTE.map((color) => (
-                        <button
-                          key={color}
-                          type="button"
-                          onClick={() => setSelectedColor(color)}
-                          aria-label={`Chọn màu ${color}`}
-                          className={`w-7 h-7 rounded-full transition-transform cursor-pointer ${
-                            selectedColor === color
-                              ? 'scale-125 ring-2 ring-white'
-                              : 'opacity-70 hover:opacity-100'
-                          }`}
-                          style={{ backgroundColor: color }}
-                        />
-                      ))}
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto p-6">
+              {checkingAuth ? (
+                <div className="h-64 flex flex-col items-center justify-center gap-3 text-zinc-400 text-xs">
+                  <Loader2 className="w-6 h-6 animate-spin text-white/70" />
+                  <span>Đang kiểm tra trạng thái xác thực...</span>
+                </div>
+              ) : !isUnlocked ? (
+                <AdminAuthGate
+                  configured={Boolean(authStatus?.configured)}
+                  hasMultipleUsers={Boolean(authStatus?.hasMultipleUsers)}
+                  onAuthenticated={handleAuthenticated}
+                />
+              ) : isAdmin && activeTab === 'editors' && authToken ? (
+                <EditorManagerPanel
+                  authToken={authToken}
+                  onSessionExpired={handleLogout}
+                />
+              ) : (
+                <div className="space-y-7">
+                  {/* Section 1: Add photos by date */}
+                  <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-5 space-y-4">
+                    <div className="flex items-center gap-2 text-white font-semibold text-sm">
+                      <FolderPlus className="w-4 h-4 text-zinc-400" />
+                      <span>1. Nhập ngày & thông tin sự kiện</span>
                     </div>
-                  </div>
-                </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Tên sự kiện trong ngày *
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="VD: Lễ Ra Mắt Sản Phẩm Mới..."
-                      value={eventTitle}
-                      onChange={(e) => setEventTitle(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/15 text-white text-sm focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25 transition-all"
-                    />
-                  </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                          Ngày diễn ra sự kiện *
+                        </label>
+                        <input
+                          type="date"
+                          value={dateInput}
+                          onChange={(e) => setDateInput(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/15 text-white text-sm focus:outline-none focus:border-white/40 transition-colors"
+                        />
+                      </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Địa điểm tổ chức
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="VD: Trung tâm Hội nghị..."
-                      value={eventLocation}
-                      onChange={(e) => setEventLocation(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/15 text-white text-sm focus:outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25 transition-all"
-                    />
-                  </div>
-                </div>
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                          Màu chủ đạo sự kiện
+                        </label>
+                        <div className="flex items-center gap-2.5 h-[42px]">
+                          {THEME_PALETTE.map((color) => (
+                            <button
+                              key={color}
+                              type="button"
+                              onClick={() => setSelectedColor(color)}
+                              aria-label={`Chọn màu ${color}`}
+                              className={`w-7 h-7 rounded-full transition-transform cursor-pointer ${
+                                selectedColor === color
+                                  ? 'scale-125 ring-2 ring-white'
+                                  : 'opacity-70 hover:opacity-100'
+                              }`}
+                              style={{ backgroundColor: color }}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    </div>
 
-                {/* Multi-photo upload & URL input */}
-                <div className="pt-2 border-t border-white/10 space-y-3">
-                  <label className="block text-xs font-semibold text-slate-300">
-                    Thêm nhiều ảnh vào sự kiện này (Tải từ máy hoặc dán URL)
-                  </label>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label className="cursor-pointer rounded-xl border-2 border-dashed border-sky-400/40 hover:border-sky-400 bg-sky-500/10 hover:bg-sky-500/15 p-4 flex flex-col items-center justify-center text-center transition-all group">
-                      <Upload className="w-6 h-6 text-sky-400 mb-1.5 group-hover:-translate-y-1 transition-transform" />
-                      <span className="text-xs font-bold text-white">
-                        Chọn nhiều ảnh từ máy tính
-                      </span>
-                      <span className="text-[11px] text-slate-400 mt-0.5">
-                        Hỗ trợ JPG, PNG, WEBP (tự tối ưu dung lượng)
-                      </span>
-                      <input
-                        type="file"
-                        multiple
-                        accept="image/*"
-                        onChange={handleFileUpload}
-                        className="hidden"
-                      />
-                    </label>
-
-                    <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3 flex flex-col justify-between gap-2">
-                      <input
-                        type="text"
-                        placeholder="Chú thích cho ảnh..."
-                        value={captionInput}
-                        onChange={(e) => setCaptionInput(e.target.value)}
-                        className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-white/10 text-xs text-white focus:outline-none focus:border-sky-400"
-                      />
-                      <div className="flex gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                          Tên sự kiện *
+                        </label>
                         <input
                           type="text"
-                          placeholder="Dán link URL ảnh (https://...)"
-                          value={urlInput}
-                          onChange={(e) => setUrlInput(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleAddUrl();
-                            }
-                          }}
-                          className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-white/10 text-xs text-white focus:outline-none focus:border-sky-400"
+                          placeholder="VD: Lễ Ra Mắt Sản Phẩm Mới..."
+                          value={eventTitle}
+                          onChange={(e) => setEventTitle(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/15 text-white text-sm focus:outline-none focus:border-white/40 transition-colors"
                         />
-                        <button
-                          type="button"
-                          onClick={handleAddUrl}
-                          className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs flex items-center gap-1 shrink-0 cursor-pointer"
-                        >
-                          <LinkIcon className="w-3.5 h-3.5" /> Thêm
-                        </button>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-300 mb-1.5">
+                          Địa điểm tổ chức
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="VD: Trung tâm Hội nghị..."
+                          value={eventLocation}
+                          onChange={(e) => setEventLocation(e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/15 text-white text-sm focus:outline-none focus:border-white/40 transition-colors"
+                        />
                       </div>
                     </div>
-                  </div>
 
-                  {/* Quick sample picker */}
-                  <div>
-                    <span className="text-[11px] text-slate-400 block mb-1.5">
-                      Hoặc bấm chọn nhanh ảnh mẫu chất lượng cao:
-                    </span>
-                    <div className="grid grid-cols-4 gap-2">
-                      {QUICK_SAMPLE_PHOTOS.map((sample, idx) => (
-                        <motion.button
-                          key={sample.url}
-                          type="button"
-                          whileHover={{ scale: 1.06, y: -2 }}
-                          whileTap={{ scale: 0.95 }}
-                          onClick={() =>
-                            setStagedPhotos((prev) => [
-                              ...prev,
-                              {
-                                id: `sample-${Date.now()}-${idx}`,
-                                url: sample.url,
-                                caption: captionInput.trim() || sample.caption,
-                              },
-                            ])
-                          }
-                          className="relative h-14 rounded-lg overflow-hidden border border-white/15 group cursor-pointer"
-                        >
-                          <img
-                            src={sample.url}
-                            alt=""
-                            className="w-full h-full object-cover"
+                    {/* Multi-photo upload & URL input */}
+                    <div className="pt-2 border-t border-white/10 space-y-3">
+                      <label className="block text-xs font-medium text-zinc-300">
+                        Thêm ảnh vào sự kiện (Tải từ máy hoặc dán URL)
+                      </label>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <label className="cursor-pointer rounded-xl border border-dashed border-white/25 hover:border-white/50 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col items-center justify-center text-center transition-all group">
+                          <Upload className="w-5 h-5 text-white/80 mb-1.5 group-hover:-translate-y-0.5 transition-transform" />
+                          <span className="text-xs font-semibold text-white">
+                            Chọn ảnh từ thiết bị
+                          </span>
+                          <span className="text-[11px] text-zinc-400 mt-0.5">
+                            JPG, PNG, WEBP (tự nén tối ưu)
+                          </span>
+                          <input
+                            type="file"
+                            multiple
+                            accept="image/*"
+                            onChange={handleFileUpload}
+                            className="hidden"
                           />
-                          <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                            <Plus className="w-5 h-5 text-white" />
-                          </div>
-                        </motion.button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
+                        </label>
 
-                {errorFeedback && (
-                  <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-medium">
-                    {errorFeedback}
-                  </div>
-                )}
-
-                {/* Staged photos waiting to save */}
-                {stagedPhotos.length > 0 && (
-                  <div className="pt-3 border-t border-white/10 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-emerald-400">
-                        Ảnh chuẩn bị thêm ({stagedPhotos.length} ảnh):
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setStagedPhotos([])}
-                        className="text-xs text-rose-400 hover:underline cursor-pointer"
-                      >
-                        Xóa danh sách chờ
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-48 overflow-y-auto pr-1">
-                      {stagedPhotos.map((item, idx) => (
-                        <div
-                          key={item.id}
-                          className="relative rounded-xl overflow-hidden bg-slate-900 border border-white/15 group"
-                        >
-                          <img
-                            src={item.url}
-                            alt=""
-                            className="w-full h-20 object-cover"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setStagedPhotos((prev) =>
-                                prev.filter((_, i) => i !== idx)
-                              )
-                            }
-                            aria-label="Gỡ ảnh chờ"
-                            className="absolute top-1.5 right-1.5 p-1 rounded-full bg-rose-600 text-white shadow cursor-pointer"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
+                        <div className="rounded-xl bg-black/40 border border-white/10 p-3 flex flex-col justify-between gap-2">
                           <input
                             type="text"
-                            value={item.caption}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setStagedPhotos((prev) =>
-                                prev.map((p, i) =>
-                                  i === idx ? { ...p, caption: val } : p
-                                )
-                              );
-                            }}
-                            className="w-full px-2 py-1 text-[11px] bg-slate-950 text-slate-200 border-t border-white/10 focus:outline-none"
+                            placeholder="Chú thích cho ảnh..."
+                            value={captionInput}
+                            onChange={(e) => setCaptionInput(e.target.value)}
+                            className="w-full px-3 py-1.5 rounded-lg bg-black/60 border border-white/10 text-xs text-white focus:outline-none focus:border-white/40"
                           />
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              placeholder="Dán link URL ảnh (https://...)"
+                              value={urlInput}
+                              onChange={(e) => setUrlInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAddUrl();
+                                }
+                              }}
+                              className="flex-1 px-3 py-1.5 rounded-lg bg-black/60 border border-white/10 text-xs text-white focus:outline-none focus:border-white/40"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleAddUrl}
+                              className="px-3 py-1.5 rounded-lg bg-white hover:bg-zinc-200 text-zinc-950 font-semibold text-xs flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <LinkIcon className="w-3.5 h-3.5" /> Thêm
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Quick sample picker */}
+                      <div>
+                        <span className="text-[11px] text-zinc-400 block mb-1.5">
+                          Hoặc chọn nhanh ảnh mẫu:
+                        </span>
+                        <div className="grid grid-cols-4 gap-2">
+                          {QUICK_SAMPLE_PHOTOS.map((sample, idx) => (
+                            <button
+                              key={sample.url}
+                              type="button"
+                              onClick={() =>
+                                setStagedPhotos((prev) => [
+                                  ...prev,
+                                  {
+                                    id: `sample-${Date.now()}-${idx}`,
+                                    url: sample.url,
+                                    caption: captionInput.trim() || sample.caption,
+                                  },
+                                ])
+                              }
+                              className="relative h-14 rounded-lg overflow-hidden border border-white/15 group cursor-pointer"
+                            >
+                              <img
+                                src={sample.url}
+                                alt=""
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                              <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                                <Plus className="w-5 h-5 text-white" />
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {errorFeedback && (
+                      <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-300 text-xs font-medium">
+                        {errorFeedback}
+                      </div>
+                    )}
+
+                    {/* Staged photos waiting to save */}
+                    {stagedPhotos.length > 0 && (
+                      <div className="pt-3 border-t border-white/10 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-emerald-400">
+                            Ảnh chuẩn bị thêm ({stagedPhotos.length}):
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setStagedPhotos([])}
+                            className="text-xs text-rose-400 hover:underline cursor-pointer"
+                          >
+                            Xóa danh sách chờ
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-48 overflow-y-auto pr-1">
+                          {stagedPhotos.map((item, idx) => (
+                            <div
+                              key={item.id}
+                              className="relative rounded-xl overflow-hidden bg-black/60 border border-white/15"
+                            >
+                              <img
+                                src={item.url}
+                                alt=""
+                                referrerPolicy="no-referrer"
+                                className="w-full h-20 object-cover"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setStagedPhotos((prev) =>
+                                    prev.filter((_, i) => i !== idx)
+                                  )
+                                }
+                                aria-label="Gỡ ảnh chờ"
+                                className="absolute top-1.5 right-1.5 p-1 rounded-full bg-black/75 text-white cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                              <input
+                                type="text"
+                                value={item.caption}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setStagedPhotos((prev) =>
+                                    prev.map((p, i) =>
+                                      i === idx ? { ...p, caption: val } : p
+                                    )
+                                  );
+                                }}
+                                className="w-full px-2 py-1 text-[11px] bg-black/80 text-zinc-200 border-t border-white/10 focus:outline-none"
+                              />
+                            </div>
+                          ))}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void handleSaveAll()}
+                          className="w-full py-3 rounded-xl bg-white hover:bg-zinc-200 disabled:opacity-50 text-zinc-950 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                        >
+                          {saving ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Check className="w-4 h-4 stroke-[2.5]" />
+                          )}
+                          Lưu {stagedPhotos.length} ảnh vào ngày{' '}
+                          {formatVietnameseDate(dateInput)}
+                        </button>
+                      </div>
+                    )}
+
+                    {saveFeedback && (
+                      <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 text-xs font-medium text-center">
+                        {saveFeedback}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Section 2: Manage existing photos by date */}
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                        <ImageIcon className="w-4 h-4 text-zinc-400" />
+                        2. Kho ảnh theo mốc ngày ({events.length} ngày)
+                      </h3>
+
+                      <select
+                        value={manageDateFilter}
+                        onChange={(e) => setManageDateFilter(e.target.value)}
+                        className="px-3 py-1.5 rounded-xl bg-zinc-900 border border-white/15 text-xs text-white focus:outline-none"
+                      >
+                        <option value="ALL">Tất cả các ngày</option>
+                        {[...events].reverse().map((e) => (
+                          <option key={e.id} value={e.id}>
+                            {formatVietnameseDate(e.date)} - {e.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-4">
+                      {filteredEvents.map((evt) => (
+                        <div
+                          key={evt.id}
+                          className="rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-3"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <p className="text-xs text-zinc-400">
+                                <span className="font-cinema-mono text-zinc-200">
+                                  {formatVietnameseDate(evt.date)}
+                                </span>
+                                <span className="mx-1.5">·</span>
+                                <span>{evt.photos.length} ảnh</span>
+                              </p>
+                              <h4 className="text-sm font-semibold text-white mt-0.5">
+                                {evt.title}
+                              </h4>
+                            </div>
+
+                            {events.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => void onDeleteEvent(evt.id)}
+                                className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/30 text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" /> Xóa ngày
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                            {evt.photos.map((photo) => (
+                              <div
+                                key={photo.id}
+                                className="relative group rounded-xl overflow-hidden aspect-[4/3] bg-black/50 border border-white/10"
+                              >
+                                <img
+                                  src={photo.url}
+                                  alt=""
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => void onDeletePhoto(evt.id, photo.id)}
+                                  title="Xóa ảnh này"
+                                  className="absolute top-1.5 right-1.5 p-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white opacity-90 sm:opacity-0 group-hover:opacity-100 transition-opacity shadow-lg cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       ))}
                     </div>
-
-                    <motion.button
-                      type="button"
-                      whileHover={{ y: -2 }}
-                      whileTap={{ y: 4 }}
-                      onClick={handleSaveAll}
-                      className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 font-extrabold text-sm shadow-[0_5px_0_#9a3412] active:shadow-none transition-all flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <Check className="w-5 h-5 stroke-[2.5]" />
-                      Lưu {stagedPhotos.length} Ảnh Vào Ngày{' '}
-                      {formatVietnameseDate(dateInput)}
-                    </motion.button>
                   </div>
-                )}
-
-                {saveFeedback && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="p-3 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-xs font-semibold text-center"
-                  >
-                    {saveFeedback}
-                  </motion.div>
-                )}
-              </div>
-
-              {/* Section 2: Manage & Delete existing photos by date */}
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-                    <ImageIcon className="w-4 h-4 text-sky-400" />
-                    2. Kho Ảnh Theo Mốc Ngày ({events.length} ngày)
-                  </h3>
-
-                  <select
-                    value={manageDateFilter}
-                    onChange={(e) => setManageDateFilter(e.target.value)}
-                    className="px-3 py-1.5 rounded-xl bg-slate-800 border border-white/15 text-xs text-white focus:outline-none"
-                  >
-                    <option value="ALL">Tất cả các ngày</option>
-                    {[...events].reverse().map((e) => (
-                      <option key={e.id} value={e.id}>
-                        {formatVietnameseDate(e.date)} - {e.title}
-                      </option>
-                    ))}
-                  </select>
                 </div>
-
-                <div className="space-y-4">
-                  {filteredEvents.map((evt) => (
-                    <div
-                      key={evt.id}
-                      className="rounded-2xl bg-slate-950/60 border border-white/10 p-4 space-y-3"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span
-                              className="w-2.5 h-2.5 rounded-full"
-                              style={{ backgroundColor: evt.themeColor }}
-                            />
-                            <span className="text-xs font-bold text-amber-300">
-                              {formatVietnameseDate(evt.date)}
-                            </span>
-                            <span className="text-xs text-slate-500">
-                              ({evt.photos.length} ảnh)
-                            </span>
-                          </div>
-                          <h4 className="text-sm font-bold text-white mt-0.5">
-                            {evt.title}
-                          </h4>
-                        </div>
-
-                        {events.length > 1 && (
-                          <motion.button
-                            type="button"
-                            whileHover={{ scale: 1.05, rotate: [-1, 1, -1, 0] }}
-                            whileTap={{ scale: 0.94 }}
-                            onClick={() => onDeleteEvent(evt.id)}
-                            className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/30 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" /> Xóa ngày
-                          </motion.button>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
-                        {evt.photos.map((photo) => (
-                          <div
-                            key={photo.id}
-                            className="relative group rounded-xl overflow-hidden aspect-[4/3] bg-slate-900 border border-white/10"
-                          >
-                            <img
-                              src={photo.url}
-                              alt=""
-                              className="w-full h-full object-cover"
-                            />
-                            <motion.button
-                              type="button"
-                              whileHover={{ scale: 1.15 }}
-                              whileTap={{ scale: 0.9 }}
-                              onClick={() => onDeletePhoto(evt.id, photo.id)}
-                              title="Xóa ảnh này"
-                              className="absolute top-1.5 right-1.5 p-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white opacity-90 sm:opacity-0 group-hover:opacity-100 transition-opacity shadow-lg cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </motion.button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              )}
             </div>
           </motion.aside>
         </>

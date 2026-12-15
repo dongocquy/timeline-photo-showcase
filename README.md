@@ -1,61 +1,89 @@
 # Timeline Photo Showcase
 
-A minimalist, full-bleed cinematic photo timeline built with **React**, **Vite**, **TypeScript**, **Tailwind CSS**, and **Motion**. Inspired by the effortless, fluid feel of iPhone Photos Memories — putting photography front and center with frosted-glass controls, swipe gestures, and automatically choreographed cinema transitions.
+A minimalist, full-bleed cinematic photo timeline built with **React**, **Vite**, **TypeScript**, **Tailwind CSS**, and **Motion** — with dual-runtime storage (**Local JSON** in development, **Cloudflare D1** in production) and built-in **TOTP Authenticator (OTP)** admin protection.
 
 ## Features
 
-- **Full-Bleed Memory Reel (`Ký Ức`)**: Edge-to-edge `100dvh` showcase with automatic Ken Burns camera drift, swipe/drag navigation, and 5 seamlessly alternating cinema transitions (focus pull, dolly breathe, silk slide, curtain reveal, and horizon fade).
+- **Full-Bleed Memory Reel (`Ký Ức`)**: Edge-to-edge `100dvh` showcase with automatic Ken Burns camera drift, swipe/drag navigation, and 5 seamlessly alternating cinema transitions.
 - **Editorial Bento Gallery (`Tất Cả`)**: Asymmetric Bento grid featuring a dominant lead frame, subtle 3D tilt on hover, and live ambient photo lighting.
 - **Fluid 3D Coverflow (`3D`)**: Full-height draggable 3D perspective stage with spring-driven depth transitions.
 - **Floating Frosted-Glass Timeline**: Minimal bottom glass pill for tapping, dragging, or wheel-scrolling across event dates, complete with floating thumbnail previews.
-- **Swipeable Fullscreen Lightbox**: Distraction-free photo viewer with keyboard navigation (`←` / `→`, `Space` to play/pause, `Esc` to close) and drag-down to dismiss.
-- **Built-in Photo Manager**: Slide-over drawer to add photos by date via multi-file upload (automatically compressed via Canvas), image URLs, or quick samples, with `localStorage` persistence.
+- **True Fullscreen Presentation Mode**: Native browser fullscreen (`F` shortcut or top-right glass toggle) with auto-hiding floating chrome after idle so only the photography remains on screen.
+- **Authenticator (TOTP) Multi-User Admin & Editor Access**:
+  - **First-run Admin setup**: Automatically detects when no admin authenticator is configured and guides you through scanning a locally generated QR code (Google Authenticator, Apple Passwords, Authy, 1Password) and verifying a 6-digit OTP.
+  - **Editor provisioning with QR codes**: Admins can add Editor accounts, each receiving a one-time locally rendered Authenticator QR code and manual secret key. Editors can upload and organize photos, while only Admins can manage users or reset sample data.
+  - **Hardened sessions & login**: Enforces OTP replay protection, per-account and per-IP brute-force lockout, uniform login error responses, in-memory Bearer tokens, and instant server-side revocation on logout or editor removal.
+- **Dual-Environment Persistence**: Uses a local JSON store (`data/timeline-db.json`, owner-only permissions) via Express during local development and seamlessly runs on **Cloudflare Pages Functions + Cloudflare D1 (SQLite)** in production.
 
 ## Tech Stack
 
 - [React 19](https://react.dev/) & [TypeScript](https://www.typescriptlang.org/)
-- [Vite](https://vite.dev/)
-- [Tailwind CSS v4](https://tailwindcss.com/)
-- [Motion](https://motion.dev/)
-- [Lucide Icons](https://lucide.dev/)
+- [Vite](https://vite.dev/) & [Express](https://expressjs.com/) (local dev server)
+- [Cloudflare Pages Functions & D1](https://developers.cloudflare.com/d1/) (production deployment)
+- [Tailwind CSS v4](https://tailwindcss.com/) & [Motion](https://motion.dev/)
+- [Lucide Icons](https://lucide.dev/) & [qrcode](https://www.npmjs.com/package/qrcode)
 
-## Getting Started
+## Local Development
 
 ```bash
 # Install dependencies
 npm install
 
-# Start development server (http://localhost:3000)
+# Start full-stack dev server with local JSON store (http://localhost:3000)
 npm run dev
 
 # Type-check with TypeScript
 npm run lint
 
-# Build for production
+# Build production bundle
 npm run build
 ```
+
+Local data is stored automatically in `data/timeline-db.json` (gitignored). To reset your local Authenticator setup during development, delete `data/timeline-db.json` and restart.
+
+## Deploy to Cloudflare Pages + D1
+
+1. **Create a D1 database**:
+   ```bash
+   npx wrangler d1 create timeline-photo-db
+   ```
+2. **Update `wrangler.toml`** with the `database_id` printed by Wrangler.
+3. **Apply the SQL schema** (remote & optional local D1 emulator):
+   ```bash
+   npx wrangler d1 execute timeline-photo-db --remote --file=./schema.sql
+   npx wrangler d1 execute timeline-photo-db --local --file=./schema.sql
+   ```
+4. **Build and deploy** to Cloudflare Pages (either via GitHub integration or Wrangler CLI):
+   ```bash
+   npm run build
+   npx wrangler pages deploy dist
+   ```
+5. *(Recommended)* Set a strong `SESSION_SECRET` (at least 16 characters, preferably 32+ random characters) in Cloudflare Pages **Settings → Environment variables**, then open the Admin panel (`+`) once to claim your Authenticator QR setup before sharing publicly.
 
 ## Project Structure
 
 ```text
-src/
-├── components/
-│   ├── AdminDrawer.tsx               # Slide-over event & photo manager
-│   ├── CinemaReelStage.tsx           # Full-bleed 100dvh memory reel with swipe gestures
-│   ├── CoverflowStage3D.tsx          # Draggable 3D perspective coverflow stage
-│   ├── FullscreenLightbox.tsx        # Swipeable fullscreen photo viewer & slideshow
-│   ├── InteractiveBottomTimeline.tsx # Floating frosted-glass date scrubber pill
-│   └── PhotoCard3D.tsx               # Bento gallery card with subtle 3D tilt
-├── data/
-│   └── initialEvents.ts              # Sample 2026 event timeline & quick samples
-├── types/
-│   └── timeline.ts                   # TypeScript interfaces
-├── utils/
-│   ├── cinematicEffects.ts           # Auto-choreographed cinema transitions & Ken Burns
-│   └── date.ts                       # Date formatting & safe image URL validation
-├── App.tsx                           # Main application shell & floating glass navigation
-├── index.css                         # Tailwind CSS v4, frosted glass & cinema keyframes
-└── main.tsx                          # React entry point
+├── functions/api/[[route]].ts        # Cloudflare Pages Functions API (Cloudflare D1)
+├── server/localStore.ts              # Local JSON storage adapter for development
+├── server.ts                         # Express + Vite dev/production server
+├── shared/
+│   ├── totp.ts                       # Web Crypto RFC 6238 TOTP & HMAC-SHA256 tokens
+│   └── validation.ts                 # Shared payload validation & initial event seed
+├── schema.sql                        # SQLite / Cloudflare D1 database schema
+├── wrangler.toml                     # Cloudflare Pages + D1 configuration
+└── src/
+    ├── components/
+    │   ├── AdminAuthGate.tsx         # First-run QR setup & 6-digit OTP login UI
+    │   ├── AdminDrawer.tsx           # Role-aware event, photo & editor drawer
+    │   ├── EditorManagerPanel.tsx    # Admin-only Editor provisioning + QR code UI
+    │   ├── CinemaReelStage.tsx       # Full-bleed 100dvh memory reel
+    │   ├── CoverflowStage3D.tsx      # Draggable 3D coverflow stage
+    │   ├── FullscreenLightbox.tsx    # Swipeable fullscreen lightbox
+    │   ├── InteractiveBottomTimeline.tsx # Floating frosted-glass timeline pill
+    │   └── PhotoCard3D.tsx           # Bento gallery card
+    ├── hooks/useFullscreen.ts        # Native Fullscreen API + idle chrome auto-hide
+    ├── services/api.ts               # Typed REST API client
+    └── App.tsx                       # Main application shell
 ```
 
 ## License
