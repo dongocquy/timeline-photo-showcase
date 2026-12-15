@@ -18,7 +18,7 @@ export interface QuickSamplePhoto {
   caption: string;
 }
 
-export type ViewMode = 'grid' | 'carousel';
+export type ViewMode = 'cinema' | 'grid' | 'carousel';
 
 export interface AddPhotosPayload {
   date: string;

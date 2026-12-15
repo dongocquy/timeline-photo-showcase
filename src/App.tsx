@@ -1,19 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import {
-  Calendar,
-  ChevronLeft,
-  ChevronRight,
-  Grid,
-  Layers,
-  MapPin,
-  ShieldCheck,
-  Sparkles,
-} from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { AdminDrawer } from './components/AdminDrawer';
+import { CinemaReelStage } from './components/CinemaReelStage';
+import { CoverflowStage3D } from './components/CoverflowStage3D';
 import { FullscreenLightbox } from './components/FullscreenLightbox';
 import { InteractiveBottomTimeline } from './components/InteractiveBottomTimeline';
-import { MagneticButton } from './components/MagneticButton';
 import { PhotoCard3D } from './components/PhotoCard3D';
 import { INITIAL_EVENTS, STORAGE_KEY } from './data/initialEvents';
 import type { AddPhotosPayload, TimelineEvent, ViewMode } from './types/timeline';
@@ -37,17 +29,24 @@ const loadInitialEvents = (): TimelineEvent[] => {
   return sortEventsAscending(INITIAL_EVENTS);
 };
 
+const VIEW_MODES: { id: ViewMode; label: string }[] = [
+  { id: 'cinema', label: 'Ký Ức' },
+  { id: 'grid', label: 'Tất Cả' },
+  { id: 'carousel', label: '3D' },
+];
+
 export default function App() {
   const [events, setEvents] = useState<TimelineEvent[]>(loadInitialEvents);
-
   const [selectedEventId, setSelectedEventId] = useState<string>(() => {
     const initial = loadInitialEvents();
     return initial[initial.length - 1]?.id || '';
   });
 
-  const [viewMode, setViewMode] = useState<ViewMode>('grid');
-  const [carouselIndex, setCarouselIndex] = useState(0);
+  const [viewMode, setViewMode] = useState<ViewMode>('cinema');
+  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
+  const [slideDirection, setSlideDirection] = useState(1);
   const [hoveredPhotoId, setHoveredPhotoId] = useState<string | null>(null);
+
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [storageWarning, setStorageWarning] = useState('');
@@ -72,10 +71,56 @@ export default function App() {
     );
   }, [events, selectedEventId]);
 
+  const currentPhotos = currentEvent?.photos || [];
+  const safePhotoIndex =
+    currentPhotos.length > 0 ? activePhotoIndex % currentPhotos.length : 0;
+
   useEffect(() => {
-    setCarouselIndex(0);
+    setActivePhotoIndex(0);
+    setSlideDirection(1);
     setHoveredPhotoId(null);
   }, [selectedEventId]);
+
+  const handleSelectPhotoIndex = useCallback((index: number, dir: number = 1) => {
+    setSlideDirection(dir);
+    setActivePhotoIndex(index);
+  }, []);
+
+  // Keyboard arrow stepping for Cinema & 3D modes
+  useEffect(() => {
+    if (lightboxIndex !== null || isAdminOpen || currentPhotos.length <= 1) return;
+    if (viewMode === 'grid') return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        handleSelectPhotoIndex((safePhotoIndex + 1) % currentPhotos.length, 1);
+      } else if (e.key === 'ArrowLeft') {
+        handleSelectPhotoIndex(
+          (safePhotoIndex - 1 + currentPhotos.length) % currentPhotos.length,
+          -1
+        );
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    lightboxIndex,
+    isAdminOpen,
+    viewMode,
+    currentPhotos.length,
+    safePhotoIndex,
+    handleSelectPhotoIndex,
+  ]);
 
   const handleAddPhotosToEvent = ({
     date,
@@ -140,7 +185,7 @@ export default function App() {
     } else if (eventId === currentEvent.id) {
       const remainingCount =
         updated.find((e) => e.id === eventId)?.photos.length ?? 1;
-      setCarouselIndex((prev) => Math.min(prev, Math.max(0, remainingCount - 1)));
+      setActivePhotoIndex((prev) => Math.min(prev, Math.max(0, remainingCount - 1)));
     }
   };
 
@@ -165,343 +210,204 @@ export default function App() {
     }
   };
 
-  const accentColor = currentEvent?.themeColor || '#38bdf8';
-  const currentPhotos = currentEvent?.photos || [];
-  const safeCarouselIndex =
-    currentPhotos.length > 0 ? carouselIndex % currentPhotos.length : 0;
+  // Subtle ambient photo glow for Grid and 3D modes
+  const ambientPhoto = useMemo(() => {
+    if (hoveredPhotoId) {
+      const hovered = currentPhotos.find((p) => p.id === hoveredPhotoId);
+      if (hovered) return hovered;
+    }
+    return currentPhotos[safePhotoIndex] || currentPhotos[0];
+  }, [hoveredPhotoId, currentPhotos, safePhotoIndex]);
 
   return (
-    <div className="min-h-screen bg-[#090d16] text-slate-100 relative overflow-x-hidden pb-36 selection:bg-sky-400 selection:text-slate-950">
-      {/* Ambient Glow & Dotted Grid Background */}
-      <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
-        <motion.div
-          animate={{ backgroundColor: accentColor }}
-          transition={{ duration: 1.1 }}
-          className="absolute -top-40 left-1/2 -translate-x-1/2 w-[780px] h-[460px] rounded-full opacity-20 blur-[140px]"
-        />
-        <motion.div
-          animate={{ backgroundColor: accentColor }}
-          transition={{ duration: 1.3 }}
-          className="absolute bottom-10 right-10 w-[450px] h-[350px] rounded-full opacity-15 blur-[130px]"
-        />
-        <div
-          className="absolute inset-0 opacity-[0.18]"
-          style={{
-            backgroundImage: 'radial-gradient(#94a3b8 1px, transparent 1px)',
-            backgroundSize: '28px 28px',
-          }}
-        />
-      </div>
+    <div className="min-h-screen bg-black text-zinc-100 relative overflow-x-hidden selection:bg-white selection:text-black">
+      {/* Live ambient photo glow behind Grid & 3D modes */}
+      {viewMode !== 'cinema' && (
+        <div className="fixed inset-0 pointer-events-none overflow-hidden z-0">
+          <AnimatePresence mode="sync">
+            {ambientPhoto && (
+              <motion.img
+                key={`ambient-${ambientPhoto.id}`}
+                src={ambientPhoto.url}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 0.24 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.9 }}
+                className="absolute inset-0 w-full h-full object-cover blur-[80px] scale-110 saturate-150"
+              />
+            )}
+          </AnimatePresence>
+          <div className="absolute inset-0 bg-black/68" />
+        </div>
+      )}
 
-      {/* Header */}
-      <header className="relative z-20 max-w-7xl mx-auto px-4 sm:px-8 pt-6 pb-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <motion.span
-                key={`date-${currentEvent.id}`}
-                initial={{ opacity: 0, y: -10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-extrabold tracking-wider uppercase border shadow-lg"
-                style={{
-                  color: accentColor,
-                  borderColor: `${accentColor}55`,
-                  backgroundColor: `${accentColor}15`,
-                }}
-              >
-                <Calendar className="w-3.5 h-3.5" />
-                {formatVietnameseDate(currentEvent.date)}
-              </motion.span>
+      {/* Whisper-quiet iOS / visionOS Floating Top Bar */}
+      <header className="fixed top-0 inset-x-0 z-30 pointer-events-none">
+        <div className="max-w-[1680px] mx-auto px-4 sm:px-8 pt-4 sm:pt-5 flex items-center justify-between gap-4">
+          {/* Zone 1: Clean single-line wordmark */}
+          <a
+            href="#stage"
+            onClick={(e) => {
+              e.preventDefault();
+              setViewMode('cinema');
+            }}
+            className="pointer-events-auto text-sm sm:text-base font-semibold tracking-tight text-white/90 hover:text-white transition-colors drop-shadow whitespace-nowrap shrink-0"
+          >
+            Timeline Showcase
+          </a>
 
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-white/5 border border-white/10 text-slate-300">
-                <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                {currentEvent.location}
-              </span>
+          {/* Zone 2: Single sleek iOS frosted glass mode switcher */}
+          <nav
+            aria-label="Chế độ xem"
+            className="pointer-events-auto inline-flex items-center p-1 rounded-full ios-glass"
+          >
+            {VIEW_MODES.map((item) => {
+              const active = viewMode === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setViewMode(item.id)}
+                  className={`relative px-3.5 sm:px-4 py-1.5 rounded-full text-xs font-medium transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer ${
+                    active ? 'text-zinc-950 font-semibold' : 'text-white/75 hover:text-white'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="ios-mode-thumb"
+                      transition={{ type: 'spring', stiffness: 360, damping: 30 }}
+                      className="absolute inset-0 rounded-full bg-white shadow-sm -z-10"
+                    />
+                  )}
+                  <span className="relative z-10">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
 
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-white/5 text-slate-300">
-                <Sparkles className="w-3 h-3 text-amber-400" />
-                {currentPhotos.length} khoảnh khắc
-              </span>
-            </div>
-
-            <AnimatePresence mode="wait">
-              <motion.h1
-                key={`title-${currentEvent.id}`}
-                initial={{ opacity: 0, y: 16 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -14 }}
-                transition={{ type: 'spring', stiffness: 260, damping: 24 }}
-                className="text-2xl sm:text-4xl font-black tracking-tight bg-gradient-to-r from-white via-slate-100 to-slate-400 bg-clip-text text-transparent"
-              >
-                {currentEvent.title}
-              </motion.h1>
-            </AnimatePresence>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 self-start lg:self-center">
-            <div className="p-1 rounded-2xl bg-slate-900/90 border border-white/15 backdrop-blur-xl flex items-center relative">
-              {(
-                [
-                  { id: 'grid', label: 'Triển Lãm', icon: Grid },
-                  { id: 'carousel', label: 'Sân Khấu 3D', icon: Layers },
-                ] as const
-              ).map((tab) => {
-                const Icon = tab.icon;
-                const active = viewMode === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setViewMode(tab.id)}
-                    className={`relative px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors z-10 cursor-pointer ${
-                      active ? 'text-slate-950' : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {active && (
-                      <motion.div
-                        layoutId="view-mode-pill"
-                        transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-                        className="absolute inset-0 rounded-xl -z-10"
-                        style={{ backgroundColor: accentColor }}
-                      />
-                    )}
-                    <Icon className="w-3.5 h-3.5" />
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <motion.button
-              type="button"
-              whileHover={{ y: -2, scale: 1.03 }}
-              whileTap={{ y: 4, scale: 0.98 }}
-              onClick={() => setIsAdminOpen(true)}
-              className="relative px-4 py-2.5 rounded-2xl bg-gradient-to-b from-amber-300 via-amber-400 to-amber-500 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center gap-2 shadow-[0_5px_0_#92400e,0_12px_25px_rgba(245,158,11,0.35)] active:shadow-none transition-all cursor-pointer"
-            >
-              <ShieldCheck className="w-4 h-4 stroke-[2.5]" />
-              <span>Quản Trị Ảnh</span>
-              <span className="px-1.5 py-0.5 rounded-md bg-slate-950/15 text-[10px] font-black">
-                + Thêm
-              </span>
-            </motion.button>
-          </div>
+          {/* Zone 3: Single whisper-clean floating glass '+' button for Admin */}
+          <button
+            type="button"
+            title="Quản trị ảnh"
+            aria-label="Quản trị ảnh"
+            onClick={() => setIsAdminOpen(true)}
+            className="pointer-events-auto w-9 h-9 sm:w-10 sm:h-10 rounded-full ios-glass flex items-center justify-center text-white/90 hover:text-white hover:scale-105 active:scale-95 transition-all shrink-0 cursor-pointer"
+          >
+            <Plus className="w-4 h-4 sm:w-5 sm:h-5" />
+          </button>
         </div>
 
         {storageWarning && (
-          <div className="mt-3 px-4 py-2.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-200 text-xs font-medium">
-            {storageWarning}
+          <div className="max-w-lg mx-auto mt-3 px-4">
+            <div className="pointer-events-auto px-4 py-2 rounded-full ios-glass text-amber-200 text-xs text-center">
+              {storageWarning}
+            </div>
           </div>
         )}
       </header>
 
-      {/* Main Hero Photo Stage */}
-      <main className="relative z-10 max-w-7xl mx-auto px-4 sm:px-8 pt-3 pb-10">
+      {/* Main Content Stage */}
+      <main id="stage" className="relative z-10 w-full">
         <AnimatePresence mode="wait">
-          {viewMode === 'grid' ? (
+          {viewMode === 'cinema' && (
+            <motion.div
+              key={`cinema-${currentEvent.id}`}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <CinemaReelStage
+                event={currentEvent}
+                photos={currentPhotos}
+                activeIndex={safePhotoIndex}
+                direction={slideDirection}
+                onSelectIndex={handleSelectPhotoIndex}
+                onOpenLightbox={(idx) => setLightboxIndex(idx)}
+              />
+            </motion.div>
+          )}
+
+          {viewMode === 'grid' && (
             <motion.div
               key={`grid-${currentEvent.id}`}
-              initial={{ opacity: 0, y: 20 }}
+              initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
-              transition={{ duration: 0.35 }}
-              className={`grid gap-5 sm:gap-6 ${
-                currentPhotos.length === 1
-                  ? 'grid-cols-1 max-w-3xl mx-auto'
-                  : currentPhotos.length === 2
-                    ? 'grid-cols-1 md:grid-cols-2'
-                    : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
-              }`}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+              className="max-w-[1640px] mx-auto px-4 sm:px-8 lg:px-10 pt-24 pb-28 space-y-6"
             >
-              {currentPhotos.map((photo, idx) => (
-                <PhotoCard3D
-                  key={photo.id}
-                  photo={photo}
-                  event={currentEvent}
-                  index={idx}
-                  viewMode="grid"
-                  isHovered={hoveredPhotoId === photo.id}
-                  anyHovered={hoveredPhotoId !== null}
-                  onHoverStart={() => setHoveredPhotoId(photo.id)}
-                  onHoverEnd={() => setHoveredPhotoId(null)}
-                  onClick={() => setLightboxIndex(idx)}
-                />
-              ))}
+              {/* Quiet editorial heading */}
+              <div className="space-y-1 max-w-3xl">
+                <p className="text-xs sm:text-[13px] text-white/60">
+                  {formatVietnameseDate(currentEvent.date)}
+                  <span className="mx-2 text-white/30">·</span>
+                  <span>{currentEvent.location}</span>
+                </p>
+                <h1 className="font-cinema-display text-2xl sm:text-4xl font-semibold text-white leading-tight">
+                  {currentEvent.title}
+                </h1>
+              </div>
+
+              {/* Airy Apple Photos Bento Grid */}
+              <div
+                className={`grid gap-4 sm:gap-5 ${
+                  currentPhotos.length === 1
+                    ? 'grid-cols-1'
+                    : currentPhotos.length === 2
+                      ? 'grid-cols-1 lg:grid-cols-2'
+                      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 auto-rows-[minmax(250px,1fr)]'
+                }`}
+              >
+                {currentPhotos.map((photo, idx) => (
+                  <PhotoCard3D
+                    key={photo.id}
+                    photo={photo}
+                    event={currentEvent}
+                    index={idx}
+                    featured={idx === 0 && currentPhotos.length >= 3}
+                    isHovered={hoveredPhotoId === photo.id}
+                    anyHovered={hoveredPhotoId !== null}
+                    onHoverStart={() => setHoveredPhotoId(photo.id)}
+                    onHoverEnd={() => setHoveredPhotoId(null)}
+                    onClick={() => setLightboxIndex(idx)}
+                  />
+                ))}
+              </div>
             </motion.div>
-          ) : (
+          )}
+
+          {viewMode === 'carousel' && (
             <motion.div
               key={`carousel-${currentEvent.id}`}
-              initial={{ opacity: 0, scale: 0.96 }}
+              initial={{ opacity: 0, scale: 0.98 }}
               animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.96 }}
-              className="relative py-4"
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
             >
-              <div className="flex items-center justify-center gap-4 sm:gap-6">
-                {currentPhotos.length > 1 && (
-                  <MagneticButton
-                    ariaLabel="Ảnh trước"
-                    onClick={() =>
-                      setCarouselIndex(
-                        (prev) => (prev - 1 + currentPhotos.length) % currentPhotos.length
-                      )
-                    }
-                    className="hidden sm:flex p-3.5 rounded-full bg-slate-900/90 hover:bg-white/15 text-white border border-white/15 shadow-xl shrink-0 z-30 cursor-pointer"
-                  >
-                    <ChevronLeft className="w-6 h-6" />
-                  </MagneticButton>
-                )}
-
-                <div className="w-full max-w-5xl grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
-                  {currentPhotos.length > 1 && (
-                    <div className="hidden md:block md:col-span-3 opacity-80 hover:opacity-100 transition-opacity">
-                      {(() => {
-                        const prevIdx =
-                          (safeCarouselIndex - 1 + currentPhotos.length) %
-                          currentPhotos.length;
-                        const prevPhoto = currentPhotos[prevIdx];
-                        return (
-                          <PhotoCard3D
-                            photo={prevPhoto}
-                            event={currentEvent}
-                            index={prevIdx}
-                            viewMode="grid"
-                            isHovered={hoveredPhotoId === prevPhoto.id}
-                            anyHovered={hoveredPhotoId !== null}
-                            onHoverStart={() => setHoveredPhotoId(prevPhoto.id)}
-                            onHoverEnd={() => setHoveredPhotoId(null)}
-                            onClick={() => setCarouselIndex(prevIdx)}
-                          />
-                        );
-                      })()}
-                    </div>
-                  )}
-
-                  <div
-                    className={
-                      currentPhotos.length > 1
-                        ? 'md:col-span-6'
-                        : 'md:col-span-12 max-w-3xl mx-auto w-full'
-                    }
-                  >
-                    {currentPhotos[safeCarouselIndex] && (
-                      <PhotoCard3D
-                        photo={currentPhotos[safeCarouselIndex]}
-                        event={currentEvent}
-                        index={safeCarouselIndex}
-                        viewMode="carousel"
-                        isCenterInCarousel={true}
-                        isHovered={
-                          hoveredPhotoId === currentPhotos[safeCarouselIndex].id
-                        }
-                        anyHovered={hoveredPhotoId !== null}
-                        onHoverStart={() =>
-                          setHoveredPhotoId(currentPhotos[safeCarouselIndex].id)
-                        }
-                        onHoverEnd={() => setHoveredPhotoId(null)}
-                        onClick={() => setLightboxIndex(safeCarouselIndex)}
-                      />
-                    )}
-                  </div>
-
-                  {currentPhotos.length > 2 && (
-                    <div className="hidden md:block md:col-span-3 opacity-80 hover:opacity-100 transition-opacity">
-                      {(() => {
-                        const nextIdx = (safeCarouselIndex + 1) % currentPhotos.length;
-                        const nextPhoto = currentPhotos[nextIdx];
-                        return (
-                          <PhotoCard3D
-                            photo={nextPhoto}
-                            event={currentEvent}
-                            index={nextIdx}
-                            viewMode="grid"
-                            isHovered={hoveredPhotoId === nextPhoto.id}
-                            anyHovered={hoveredPhotoId !== null}
-                            onHoverStart={() => setHoveredPhotoId(nextPhoto.id)}
-                            onHoverEnd={() => setHoveredPhotoId(null)}
-                            onClick={() => setCarouselIndex(nextIdx)}
-                          />
-                        );
-                      })()}
-                    </div>
-                  )}
-                </div>
-
-                {currentPhotos.length > 1 && (
-                  <MagneticButton
-                    ariaLabel="Ảnh tiếp theo"
-                    onClick={() =>
-                      setCarouselIndex((prev) => (prev + 1) % currentPhotos.length)
-                    }
-                    className="hidden sm:flex p-3.5 rounded-full bg-slate-900/90 hover:bg-white/15 text-white border border-white/15 shadow-xl shrink-0 z-30 cursor-pointer"
-                  >
-                    <ChevronRight className="w-6 h-6" />
-                  </MagneticButton>
-                )}
-              </div>
-
-              {/* Slide indicators + compact mobile navigation */}
-              <div className="flex items-center justify-center gap-3 mt-6">
-                {currentPhotos.length > 1 && (
-                  <button
-                    type="button"
-                    aria-label="Ảnh trước"
-                    onClick={() =>
-                      setCarouselIndex(
-                        (prev) => (prev - 1 + currentPhotos.length) % currentPhotos.length
-                      )
-                    }
-                    className="sm:hidden p-2 rounded-full bg-slate-900/90 text-white border border-white/15"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                )}
-
-                <div className="flex items-center gap-2">
-                  {currentPhotos.map((p, idx) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      aria-label={`Chọn ảnh ${idx + 1}`}
-                      onClick={() => setCarouselIndex(idx)}
-                      className={`h-2 rounded-full transition-all cursor-pointer ${
-                        idx === safeCarouselIndex
-                          ? 'w-8'
-                          : 'w-2 bg-slate-600 hover:bg-slate-400'
-                      }`}
-                      style={{
-                        backgroundColor:
-                          idx === safeCarouselIndex ? accentColor : undefined,
-                      }}
-                    />
-                  ))}
-                </div>
-
-                {currentPhotos.length > 1 && (
-                  <button
-                    type="button"
-                    aria-label="Ảnh tiếp theo"
-                    onClick={() =>
-                      setCarouselIndex((prev) => (prev + 1) % currentPhotos.length)
-                    }
-                    className="sm:hidden p-2 rounded-full bg-slate-900/90 text-white border border-white/15"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
+              <CoverflowStage3D
+                event={currentEvent}
+                photos={currentPhotos}
+                activeIndex={safePhotoIndex}
+                onSelectIndex={handleSelectPhotoIndex}
+                onOpenLightbox={(idx) => setLightboxIndex(idx)}
+              />
             </motion.div>
           )}
         </AnimatePresence>
       </main>
 
-      {/* Interactive Bottom Timeline Scrubber */}
+      {/* Airy iPhone-Style Floating Bottom Timeline Pill */}
       <InteractiveBottomTimeline
         events={events}
         selectedEventId={currentEvent.id}
         onSelectEvent={(id) => setSelectedEventId(id)}
       />
 
-      {/* Fullscreen Lightbox */}
+      {/* Fullscreen Swipeable Lightbox */}
       <AnimatePresence>
         {lightboxIndex !== null && (
           <FullscreenLightbox
