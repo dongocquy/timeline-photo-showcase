@@ -369,10 +369,37 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                   <Loader2 className="w-6 h-6 animate-spin text-white/70" />
                   <span>Đang kiểm tra trạng thái xác thực...</span>
                 </div>
+              ) : !authStatus ? (
+                <div className="max-w-sm mx-auto py-12 text-center space-y-4">
+                  <p className="text-xs text-rose-300 bg-rose-500/15 border border-rose-500/30 rounded-xl px-4 py-3">
+                    {errorFeedback || 'Không thể kết nối máy chủ xác thực.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCheckingAuth(true);
+                      setErrorFeedback('');
+                      api
+                        .getAuthStatus(authToken)
+                        .then((status) => setAuthStatus(status))
+                        .catch((err) =>
+                          setErrorFeedback(
+                            err instanceof Error
+                              ? err.message
+                              : 'Không thể kết nối máy chủ xác thực.'
+                          )
+                        )
+                        .finally(() => setCheckingAuth(false));
+                    }}
+                    className="px-4 py-2 rounded-xl bg-white hover:bg-zinc-200 text-zinc-950 font-semibold text-xs cursor-pointer"
+                  >
+                    Thử kết nối lại
+                  </button>
+                </div>
               ) : !isUnlocked ? (
                 <AdminAuthGate
-                  configured={Boolean(authStatus?.configured)}
-                  hasMultipleUsers={Boolean(authStatus?.hasMultipleUsers)}
+                  configured={authStatus.configured}
+                  hasMultipleUsers={authStatus.hasMultipleUsers}
                   onAuthenticated={handleAuthenticated}
                 />
               ) : isAdmin && activeTab === 'editors' && authToken ? (

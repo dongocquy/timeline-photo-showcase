@@ -395,6 +395,73 @@ const addPhotosD1 = async (
   return { events, targetEventId };
 };
 
+let schemaInitialized = false;
+
+const ensureSchemaD1 = async (db: D1DatabaseLike): Promise<void> => {
+  if (schemaInitialized) return;
+  await db.batch([
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS events (
+        id TEXT PRIMARY KEY,
+        date TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        location TEXT NOT NULL DEFAULT 'Việt Nam',
+        theme_color TEXT NOT NULL DEFAULT '#38bdf8',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS photos (
+        id TEXT PRIMARY KEY,
+        event_id TEXT NOT NULL,
+        url TEXT NOT NULL,
+        caption TEXT NOT NULL DEFAULT '',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
+      )`
+    ),
+    db.prepare(
+      `CREATE INDEX IF NOT EXISTS idx_photos_event_order ON photos(event_id, sort_order, created_at)`
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE,
+        role TEXT NOT NULL CHECK (role IN ('admin', 'editor')),
+        totp_secret TEXT NOT NULL,
+        last_used_step INTEGER,
+        failed_attempts INTEGER NOT NULL DEFAULT 0,
+        locked_until INTEGER NOT NULL DEFAULT 0,
+        token_version INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`
+    ),
+    db.prepare(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_users_single_admin ON users(role) WHERE role = 'admin'`
+    ),
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS app_config (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      )`
+    ),
+  ]);
+
+  // Auto-migrate older users tables that were created before token_version was added
+  try {
+    await db
+      .prepare(
+        'ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1'
+      )
+      .run();
+  } catch {
+    // Column already exists
+  }
+
+  schemaInitialized = true;
+};
+
 export const onRequest = async (context: PagesContext): Promise<Response> => {
   const { request, env } = context;
   if (!env.DB) {
@@ -414,6 +481,8 @@ export const onRequest = async (context: PagesContext): Promise<Response> => {
   const method = request.method.toUpperCase();
 
   try {
+    await ensureSchemaD1(env.DB);
+
     // GET /api/auth/status
     if (method === 'GET' && pathname === '/api/auth/status') {
       const configured = await hasAnyAdminD1(env.DB);

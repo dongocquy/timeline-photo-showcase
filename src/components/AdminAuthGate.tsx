@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Check,
@@ -29,6 +29,7 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
   const [initializing, setInitializing] = useState(false);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
+  const didAutoInitRef = useRef(false);
 
   const loadNewSetupSecret = async () => {
     setInitializing(true);
@@ -57,7 +58,8 @@ export const AdminAuthGate: React.FC<AdminAuthGateProps> = ({
   };
 
   useEffect(() => {
-    if (!configured && !setupData) {
+    if (!configured && !setupData && !didAutoInitRef.current) {
+      didAutoInitRef.current = true;
       void loadNewSetupSecret();
     }
   }, [configured, setupData]);
