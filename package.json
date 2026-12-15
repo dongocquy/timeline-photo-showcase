@@ -2,7 +2,7 @@
   "name": "timeline-photo-showcase",
   "private": true,
   "version": "1.0.0",
-  "description": "Interactive 3D timeline photo showcase built with React, Vite, TypeScript, Tailwind CSS, and Motion.",
+  "description": "Minimalist full-bleed cinematic photo timeline with fluid iOS-style frosted glass controls, 3D Coverflow, Bento gallery, and swipe gestures built with React + Vite.",
   "license": "MIT",
   "type": "module",
   "scripts": {

@@ -1,20 +1,17 @@
 # Timeline Photo Showcase
 
-Ứng dụng triển lãm ảnh sự kiện tương tác 3D theo dòng thời gian, xây dựng bằng **React + Vite + TypeScript + Tailwind CSS + Motion**.
+A minimalist, full-bleed cinematic photo timeline built with **React**, **Vite**, **TypeScript**, **Tailwind CSS**, and **Motion**. Inspired by the effortless, fluid feel of iPhone Photos Memories — putting photography front and center with frosted-glass controls, swipe gestures, and automatically choreographed cinema transitions.
 
-## Tính năng chính
+## Features
 
-- **Hai chế độ hiển thị**:
-  - **Triển lãm lưới (Grid)**: Hover để phóng to nổi bật thẻ ảnh với hiệu ứng nghiêng 3D, ánh sáng phản chiếu theo con trỏ và tự động làm dịu các ảnh xung quanh.
-  - **Sân khấu 3D (Carousel)**: Trình diễn ảnh tiêu điểm trung tâm cùng hai thẻ xem trước hai bên.
-- **Thanh dòng thời gian tương tác (Bottom Timeline Scrubber)**: Kéo trượt, cuộn chuột hoặc rê chuột qua từng mốc ngày (hiệu ứng phóng to kiểu macOS Dock kèm ảnh xem trước).
-- **Trình xem toàn màn hình (Fullscreen Lightbox)**: Hỗ trợ phím mũi tên, `Esc`, dải thumbnail thu nhỏ và chế độ trình chiếu tự động (Autoplay).
-- **Ngăn kéo Quản trị ảnh (Admin Drawer)**:
-  - Thêm ảnh mới theo ngày bằng cách tải nhiều file từ máy tính (tự nén qua Canvas), dán URL ảnh hoặc chọn nhanh ảnh mẫu.
-  - Quản lý, lọc theo mốc ngày, xóa từng ảnh, xóa cả mốc ngày hoặc khôi phục dữ liệu mẫu.
-  - Tự động lưu trữ cục bộ bằng `localStorage`.
+- **Full-Bleed Memory Reel (`Ký Ức`)**: Edge-to-edge `100dvh` showcase with automatic Ken Burns camera drift, swipe/drag navigation, and 5 seamlessly alternating cinema transitions (focus pull, dolly breathe, silk slide, curtain reveal, and horizon fade).
+- **Editorial Bento Gallery (`Tất Cả`)**: Asymmetric Bento grid featuring a dominant lead frame, subtle 3D tilt on hover, and live ambient photo lighting.
+- **Fluid 3D Coverflow (`3D`)**: Full-height draggable 3D perspective stage with spring-driven depth transitions.
+- **Floating Frosted-Glass Timeline**: Minimal bottom glass pill for tapping, dragging, or wheel-scrolling across event dates, complete with floating thumbnail previews.
+- **Swipeable Fullscreen Lightbox**: Distraction-free photo viewer with keyboard navigation (`←` / `→`, `Space` to play/pause, `Esc` to close) and drag-down to dismiss.
+- **Built-in Photo Manager**: Slide-over drawer to add photos by date via multi-file upload (automatically compressed via Canvas), image URLs, or quick samples, with `localStorage` persistence.
 
-## Công nghệ sử dụng
+## Tech Stack
 
 - [React 19](https://react.dev/) & [TypeScript](https://www.typescriptlang.org/)
 - [Vite](https://vite.dev/)
@@ -22,43 +19,45 @@
 - [Motion](https://motion.dev/)
 - [Lucide Icons](https://lucide.dev/)
 
-## Cài đặt và chạy dự án
+## Getting Started
 
 ```bash
-# Cài đặt thư viện
+# Install dependencies
 npm install
 
-# Chạy môi trường phát triển (http://localhost:3000)
+# Start development server (http://localhost:3000)
 npm run dev
 
-# Kiểm tra TypeScript
+# Type-check with TypeScript
 npm run lint
 
-# Build bản production
+# Build for production
 npm run build
 ```
 
-## Cấu trúc thư mục
+## Project Structure
 
 ```text
 src/
 ├── components/
-│   ├── AdminDrawer.tsx              # Ngăn kéo quản trị thêm/xóa ảnh theo ngày
-│   ├── FullscreenLightbox.tsx       # Trình xem ảnh toàn màn hình + slideshow
-│   ├── InteractiveBottomTimeline.tsx # Thanh kéo dòng thời gian ở đáy màn hình
-│   ├── MagneticButton.tsx           # Nút bấm hiệu ứng nam châm
-│   └── PhotoCard3D.tsx              # Thẻ ảnh 3D tương tác theo chuột
+│   ├── AdminDrawer.tsx               # Slide-over event & photo manager
+│   ├── CinemaReelStage.tsx           # Full-bleed 100dvh memory reel with swipe gestures
+│   ├── CoverflowStage3D.tsx          # Draggable 3D perspective coverflow stage
+│   ├── FullscreenLightbox.tsx        # Swipeable fullscreen photo viewer & slideshow
+│   ├── InteractiveBottomTimeline.tsx # Floating frosted-glass date scrubber pill
+│   └── PhotoCard3D.tsx               # Bento gallery card with subtle 3D tilt
 ├── data/
-│   └── initialEvents.ts             # Dữ liệu sự kiện mẫu và bảng màu
+│   └── initialEvents.ts              # Sample 2026 event timeline & quick samples
 ├── types/
-│   └── timeline.ts                  # Định nghĩa kiểu TypeScript
+│   └── timeline.ts                   # TypeScript interfaces
 ├── utils/
-│   └── date.ts                      # Định dạng ngày tiếng Việt & kiểm tra URL ảnh
-├── App.tsx                          # Thành phần chính của ứng dụng
-├── index.css                        # Cấu hình Tailwind CSS & giao diện nền tối
-└── main.tsx                         # Điểm khởi chạy React
+│   ├── cinematicEffects.ts           # Auto-choreographed cinema transitions & Ken Burns
+│   └── date.ts                       # Date formatting & safe image URL validation
+├── App.tsx                           # Main application shell & floating glass navigation
+├── index.css                         # Tailwind CSS v4, frosted glass & cinema keyframes
+└── main.tsx                          # React entry point
 ```
 
-## Giấy phép
+## License
 
-Dự án được phát hành theo giấy phép [MIT](./LICENSE).
+Released under the [MIT License](./LICENSE).
