@@ -18,3 +18,9 @@ run_worker_first = ["/api/*"]
 binding = "DB"
 database_name = "timeline-photo-db"
 database_id = "6c4b27fe-2177-42dc-bed0-77bd93ecc241"
+
+# Create your R2 bucket for uploaded photos with:
+#   npx wrangler r2 bucket create timeline-photo-media
+[[r2_buckets]]
+binding = "PHOTOS_BUCKET"
+bucket_name = "timeline-photo-media"

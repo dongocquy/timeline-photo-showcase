@@ -18,6 +18,7 @@ import {
 import { QUICK_SAMPLE_PHOTOS, THEME_PALETTE } from '../constants/initialEvents';
 import {
   api,
+  ApiError,
   type AuthStatusResponse,
   type PublicUser,
 } from '../services/api';
@@ -38,35 +39,44 @@ interface AdminDrawerProps {
   onResetDefault: () => Promise<void>;
 }
 
-const compressImageFile = (file: File): Promise<string> =>
+const compressImageToBlob = (file: File): Promise<Blob> =>
   new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh'));
-    reader.onload = (e) => {
-      const result = e.target?.result;
-      if (typeof result !== 'string') {
-        reject(new Error('Định dạng ảnh không hợp lệ'));
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Không thể giải mã hình ảnh'));
+    };
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      const canvas = document.createElement('canvas');
+      const MAX_W = 1920;
+      const scale = Math.min(1, MAX_W / img.width);
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(file);
         return;
       }
-      const img = new Image();
-      img.onerror = () => reject(new Error('Không thể giải mã hình ảnh'));
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const MAX_W = 1100;
-        const scale = Math.min(1, MAX_W / img.width);
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(result);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.78));
-      };
-      img.src = result;
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const targetMime =
+        file.type === 'image/png' && file.size < 1_500_000
+          ? 'image/png'
+          : 'image/jpeg';
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            reject(new Error('Không thể nén ảnh'));
+            return;
+          }
+          resolve(blob);
+        },
+        targetMime,
+        0.86
+      );
     };
-    reader.readAsDataURL(file);
+    img.src = objectUrl;
   });
 
 export const AdminDrawer: React.FC<AdminDrawerProps> = ({
@@ -91,6 +101,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
   const [urlInput, setUrlInput] = useState('');
   const [captionInput, setCaptionInput] = useState('');
   const [stagedPhotos, setStagedPhotos] = useState<EventPhoto[]>([]);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState('');
   const [errorFeedback, setErrorFeedback] = useState('');
@@ -173,29 +184,43 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
-    if (!files.length) return;
+    if (!files.length || !authToken) return;
     setErrorFeedback('');
+    setUploadingFiles(true);
 
     const processed: EventPhoto[] = [];
-    for (let idx = 0; idx < files.length; idx++) {
-      const file = files[idx];
-      try {
-        const dataUrl = await compressImageFile(file);
-        const cleanName = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
-        processed.push({
-          id: `temp-${Date.now()}-${idx}`,
-          url: dataUrl,
-          caption: captionInput.trim() || cleanName || 'Khoảnh khắc sự kiện',
-        });
-      } catch {
-        setErrorFeedback('Một số tệp không phải ảnh hợp lệ và đã được bỏ qua.');
+    try {
+      for (let idx = 0; idx < files.length; idx++) {
+        const file = files[idx];
+        try {
+          const blob = await compressImageToBlob(file);
+          const { url } = await api.uploadMedia(blob, authToken);
+          const cleanName = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
+          processed.push({
+            id: `temp-${Date.now()}-${idx}`,
+            url,
+            caption: captionInput.trim() || cleanName || 'Khoảnh khắc sự kiện',
+          });
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            handleLogout();
+            return;
+          }
+          setErrorFeedback(
+            err instanceof Error
+              ? err.message
+              : 'Một số tệp không phải ảnh hợp lệ và đã được bỏ qua.'
+          );
+        }
       }
-    }
 
-    if (processed.length > 0) {
-      setStagedPhotos((prev) => [...prev, ...processed]);
+      if (processed.length > 0) {
+        setStagedPhotos((prev) => [...prev, ...processed]);
+      }
+    } finally {
+      setUploadingFiles(false);
+      e.target.value = '';
     }
-    e.target.value = '';
   };
 
   const handleAddUrl = () => {
@@ -487,19 +512,30 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                       </label>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <label className="cursor-pointer rounded-xl border border-dashed border-white/25 hover:border-white/50 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col items-center justify-center text-center transition-all group">
-                          <Upload className="w-5 h-5 text-white/80 mb-1.5 group-hover:-translate-y-0.5 transition-transform" />
+                        <label
+                          className={`cursor-pointer rounded-xl border border-dashed border-white/25 hover:border-white/50 bg-white/[0.03] hover:bg-white/[0.06] p-4 flex flex-col items-center justify-center text-center transition-all group ${
+                            uploadingFiles ? 'opacity-60 pointer-events-none' : ''
+                          }`}
+                        >
+                          {uploadingFiles ? (
+                            <Loader2 className="w-5 h-5 text-white/80 mb-1.5 animate-spin" />
+                          ) : (
+                            <Upload className="w-5 h-5 text-white/80 mb-1.5 group-hover:-translate-y-0.5 transition-transform" />
+                          )}
                           <span className="text-xs font-semibold text-white">
-                            Chọn ảnh từ thiết bị
+                            {uploadingFiles
+                              ? 'Đang tải ảnh lên...'
+                              : 'Chọn ảnh từ thiết bị'}
                           </span>
                           <span className="text-[11px] text-zinc-400 mt-0.5">
-                            JPG, PNG, WEBP (tự nén tối ưu)
+                            JPG, PNG, WEBP (Full HD tối ưu)
                           </span>
                           <input
                             type="file"
                             multiple
-                            accept="image/*"
-                            onChange={handleFileUpload}
+                            disabled={uploadingFiles}
+                            accept="image/jpeg,image/png,image/webp"
+                            onChange={(ev) => void handleFileUpload(ev)}
                             className="hidden"
                           />
                         </label>

@@ -1,5 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  contentTypeFromMediaKey,
+  extractMediaKeyFromUrl,
+  MEDIA_KEY_REGEX,
+} from '../shared/media.ts';
 import { generateRandomHex } from '../shared/totp.ts';
 import {
   INITIAL_EVENTS_SEED,
@@ -36,10 +41,11 @@ interface LocalDbSchema {
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_FILE = path.resolve(DATA_DIR, 'timeline-db.json');
+const UPLOADS_DIR = path.resolve(DATA_DIR, 'uploads');
 
-const assertConfinedPath = (targetPath: string): void => {
-  if (!targetPath.startsWith(DATA_DIR + path.sep)) {
-    throw new Error('Resolved database path escapes data directory');
+const assertConfinedPath = (targetPath: string, baseDir = DATA_DIR): void => {
+  if (!targetPath.startsWith(baseDir + path.sep)) {
+    throw new Error('Resolved path escapes confined storage directory');
   }
 };
 
@@ -87,6 +93,28 @@ const writeDb = (data: LocalDbSchema): void => {
     fs.chmodSync(DB_FILE, 0o600);
   } catch {
     // Best-effort permission tightening on non-POSIX filesystems
+  }
+};
+
+const deleteMediaKeyInternal = (key: string): void => {
+  if (!MEDIA_KEY_REGEX.test(key)) return;
+  const filePath = path.resolve(UPLOADS_DIR, key);
+  assertConfinedPath(filePath, UPLOADS_DIR);
+  try {
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+    }
+  } catch {
+    // Ignore cleanup errors
+  }
+};
+
+const cleanupRemovedPhotoUrls = (urls: string[]): void => {
+  for (const url of urls) {
+    const key = extractMediaKeyFromUrl(url);
+    if (key) {
+      deleteMediaKeyInternal(key);
+    }
   }
 };
 
@@ -156,6 +184,38 @@ const ensureDbFile = (): LocalDbSchema => {
 };
 
 export const localStore = {
+  // --------------------------------------------------------------------------
+  // Local Media File Storage (Dev counterpart to Cloudflare R2)
+  // --------------------------------------------------------------------------
+  saveMediaFile(key: string, bytes: Uint8Array): void {
+    if (!MEDIA_KEY_REGEX.test(key)) {
+      throw new Error('Invalid media key');
+    }
+    if (!fs.existsSync(UPLOADS_DIR)) {
+      fs.mkdirSync(UPLOADS_DIR, { recursive: true, mode: 0o700 });
+    }
+    const targetPath = path.resolve(UPLOADS_DIR, key);
+    assertConfinedPath(targetPath, UPLOADS_DIR);
+    fs.writeFileSync(targetPath, bytes, { mode: 0o600 });
+  },
+
+  readMediaFile(
+    key: string
+  ): { bytes: Buffer; contentType: 'image/jpeg' | 'image/png' | 'image/webp' } | null {
+    const contentType = contentTypeFromMediaKey(key);
+    if (!contentType) return null;
+    const targetPath = path.resolve(UPLOADS_DIR, key);
+    assertConfinedPath(targetPath, UPLOADS_DIR);
+    if (!fs.existsSync(targetPath)) return null;
+    return {
+      bytes: fs.readFileSync(targetPath),
+      contentType,
+    };
+  },
+
+  // --------------------------------------------------------------------------
+  // Events & Photos
+  // --------------------------------------------------------------------------
   listEvents(): SharedEvent[] {
     return ensureDbFile().events;
   },
@@ -196,12 +256,19 @@ export const localStore = {
 
   deletePhoto(eventId: string, photoId: string): SharedEvent[] {
     const db = ensureDbFile();
+    const removedUrls: string[] = [];
     const updated = db.events
-      .map((evt) =>
-        evt.id === eventId
-          ? { ...evt, photos: evt.photos.filter((p) => p.id !== photoId) }
-          : evt
-      )
+      .map((evt) => {
+        if (evt.id !== eventId) return evt;
+        const kept = evt.photos.filter((p) => {
+          if (p.id === photoId) {
+            removedUrls.push(p.url);
+            return false;
+          }
+          return true;
+        });
+        return { ...evt, photos: kept };
+      })
       .filter((evt) => evt.photos.length > 0);
 
     if (updated.length === 0) {
@@ -210,6 +277,7 @@ export const localStore = {
 
     db.events = sortAscending(updated);
     writeDb(db);
+    cleanupRemovedPhotoUrls(removedUrls);
     return db.events;
   },
 
@@ -218,15 +286,20 @@ export const localStore = {
     if (db.events.length <= 1) {
       return db.events;
     }
+    const target = db.events.find((e) => e.id === eventId);
+    const removedUrls = target ? target.photos.map((p) => p.url) : [];
     db.events = sortAscending(db.events.filter((e) => e.id !== eventId));
     writeDb(db);
+    cleanupRemovedPhotoUrls(removedUrls);
     return db.events;
   },
 
   resetEvents(): SharedEvent[] {
     const db = ensureDbFile();
+    const removedUrls = db.events.flatMap((e) => e.photos.map((p) => p.url));
     db.events = sortAscending(cloneSeed());
     writeDb(db);
+    cleanupRemovedPhotoUrls(removedUrls);
     return db.events;
   },
 

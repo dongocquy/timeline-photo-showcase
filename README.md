@@ -41,39 +41,43 @@ npm run build
 
 Local data is stored automatically in `data/timeline-db.json` (gitignored). To reset your local Authenticator setup during development, delete `data/timeline-db.json` and restart.
 
-## Deploy to Cloudflare Workers + D1
+## Deploy to Cloudflare Workers + D1 + R2
 
-1. **Create a D1 database**:
+1. **Create a D1 database** (tables are also auto-initialized on first request):
    ```bash
    npx wrangler d1 create timeline-photo-db
    ```
-2. **Update `wrangler.toml`** with the `database_id` printed by Wrangler.
-3. **Apply the SQL schema** (remote & optional local D1 emulator):
+2. **Create an R2 bucket** for uploaded Full HD photos:
+   ```bash
+   npx wrangler r2 bucket create timeline-photo-media
+   ```
+3. **Update `wrangler.toml`** with your `database_id` (and `bucket_name` if customized).
+4. *(Optional)* Pre-apply the SQL schema:
    ```bash
    npx wrangler d1 execute timeline-photo-db --remote --file=./schema.sql
-   npx wrangler d1 execute timeline-photo-db --local --file=./schema.sql
    ```
-4. **Build and deploy** via Cloudflare Workers Builds (GitHub integration) or CLI:
+5. **Build and deploy** via Cloudflare Workers Builds (GitHub integration) or CLI:
    - **Build command**: `npm run build`
    - **Deploy command**: `npx wrangler deploy`
    ```bash
    npm run build
    npx wrangler deploy
    ```
-5. *(Recommended)* Set a strong `SESSION_SECRET` (at least 16 characters, preferably 32+ random characters) in Cloudflare **Settings → Variables and Secrets**, then open the Admin panel (`+`) once to claim your Authenticator QR setup before sharing publicly.
+6. *(Recommended)* Set a strong `SESSION_SECRET` (32+ random characters) via `npx wrangler secret put SESSION_SECRET` or Cloudflare **Settings → Variables and Secrets**, then open the Admin panel (`+`) once to claim your Authenticator QR setup before sharing publicly.
 
 ## Project Structure
 
 ```text
 ├── worker/index.ts                   # Cloudflare Worker entry point (Static Assets + API)
-├── functions/api/[[route]].ts        # Shared Cloudflare D1 API router
-├── server/localStore.ts              # Local JSON storage adapter for development
+├── functions/api/[[route]].ts        # Shared Cloudflare D1 + R2 API router
+├── server/localStore.ts              # Local JSON & disk uploads adapter for development
 ├── server.ts                         # Express + Vite dev/production server
 ├── shared/
+│   ├── media.ts                      # Image magic-byte validation & R2/local key helpers
 │   ├── totp.ts                       # Web Crypto RFC 6238 TOTP & HMAC-SHA256 tokens
 │   └── validation.ts                 # Shared payload validation & initial event seed
 ├── schema.sql                        # SQLite / Cloudflare D1 database schema
-├── wrangler.toml                     # Cloudflare Workers + Static Assets + D1 config
+├── wrangler.toml                     # Cloudflare Workers + Static Assets + D1 + R2 config
 └── src/
     ├── components/
     │   ├── AdminAuthGate.tsx         # First-run QR setup & 6-digit OTP login UI

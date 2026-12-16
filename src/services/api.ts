@@ -120,6 +120,31 @@ export const api = {
       token
     ),
 
+  uploadMedia: async (
+    blob: Blob,
+    token: string
+  ): Promise<{ url: string; key: string | null }> => {
+    const res = await fetch('/api/media/upload', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': blob.type || 'image/jpeg',
+      },
+      body: blob,
+    });
+
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) {
+      const message =
+        typeof data.error === 'string'
+          ? data.error
+          : `Tải ảnh lên thất bại (${res.status})`;
+      throw new ApiError(message, res.status);
+    }
+
+    return data as { url: string; key: string | null };
+  },
+
   addPhotosToEvent: (payload: AddPhotosPayload, token: string) =>
     requestJson<{ events: TimelineEvent[]; targetEventId: string }>(
       '/api/events/photos',

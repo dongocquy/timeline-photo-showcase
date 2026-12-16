@@ -11,6 +11,12 @@ import {
   verifyTotpCode,
 } from './shared/totp.ts';
 import {
+  detectImageFormat,
+  generateMediaKey,
+  MAX_MEDIA_UPLOAD_BYTES,
+  MEDIA_KEY_REGEX,
+} from './shared/media.ts';
+import {
   validateAddPhotosPayload,
   validateUsername,
   type PublicUser,
@@ -157,8 +163,12 @@ async function startServer(): Promise<void> {
     next();
   });
 
-  // Prevent caching of all API responses (auth tokens, TOTP secrets, private user lists)
-  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+  // Prevent caching of sensitive API responses (allow immutable caching for public GET /api/media/*)
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'GET' && req.path.startsWith('/media/')) {
+      next();
+      return;
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Pragma', 'no-cache');
     next();
@@ -437,6 +447,66 @@ async function startServer(): Promise<void> {
       res.json({ users: result.users });
     }
   );
+
+  // --------------------------------------------------------------------------
+  // Media Upload & Serving Routes (Local disk in dev, Cloudflare R2 in prod)
+  // --------------------------------------------------------------------------
+  app.post(
+    '/api/media/upload',
+    requireEditorOrAdmin,
+    express.raw({
+      type: ['image/jpeg', 'image/png', 'image/webp'],
+      limit: '8mb',
+    }),
+    (req: Request, res: Response) => {
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({
+          error: 'Vui lòng gửi dữ liệu ảnh hợp lệ (JPG, PNG hoặc WEBP).',
+        });
+        return;
+      }
+      if (req.body.length > MAX_MEDIA_UPLOAD_BYTES) {
+        res.status(413).json({
+          error: 'Ảnh vượt quá dung lượng tối đa 8MB.',
+        });
+        return;
+      }
+
+      const detected = detectImageFormat(new Uint8Array(req.body));
+      if (!detected) {
+        res.status(400).json({
+          error: 'Định dạng ảnh không hợp lệ. Chỉ hỗ trợ JPG, PNG hoặc WEBP.',
+        });
+        return;
+      }
+
+      const key = generateMediaKey(detected.ext);
+      localStore.saveMediaFile(key, new Uint8Array(req.body));
+      res.status(201).json({
+        url: `/api/media/${key}`,
+        key,
+      });
+    }
+  );
+
+  app.get('/api/media/:key', (req: Request, res: Response) => {
+    const key = String(req.params.key || '');
+    if (!MEDIA_KEY_REGEX.test(key)) {
+      res.status(400).json({ error: 'Mã tệp ảnh không hợp lệ.' });
+      return;
+    }
+
+    const file = localStore.readMediaFile(key);
+    if (!file) {
+      res.status(404).json({ error: 'Không tìm thấy ảnh.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(file.bytes);
+  });
 
   // --------------------------------------------------------------------------
   // Events & Photos Routes (Editor + Admin can manage photos; Admin can reset)

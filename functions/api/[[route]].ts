@@ -7,6 +7,14 @@ import {
   verifyTotpCode,
 } from '../../shared/totp';
 import {
+  bytesToBase64,
+  detectImageFormat,
+  extractMediaKeyFromUrl,
+  generateMediaKey,
+  MAX_MEDIA_UPLOAD_BYTES,
+  MEDIA_KEY_REGEX,
+} from '../../shared/media';
+import {
   INITIAL_EVENTS_SEED,
   normalizeUsername,
   validateAddPhotosPayload,
@@ -29,8 +37,32 @@ interface D1DatabaseLike {
   batch(statements: D1PreparedStatementLike[]): Promise<unknown[]>;
 }
 
+interface R2ObjectBodyLike {
+  body: ReadableStream | null;
+  httpEtag?: string;
+  httpMetadata?: {
+    contentType?: string;
+  };
+}
+
+interface R2BucketLike {
+  put(
+    key: string,
+    value: ArrayBuffer | Uint8Array,
+    options?: {
+      httpMetadata?: {
+        contentType?: string;
+        cacheControl?: string;
+      };
+    }
+  ): Promise<unknown>;
+  get(key: string): Promise<R2ObjectBodyLike | null>;
+  delete(keys: string | string[]): Promise<void>;
+}
+
 interface Env {
   DB: D1DatabaseLike;
+  PHOTOS_BUCKET?: R2BucketLike;
   SESSION_SECRET?: string;
 }
 
@@ -92,6 +124,22 @@ const decodeRouteParam = (raw: string): string | null => {
     return decodeURIComponent(raw);
   } catch {
     return null;
+  }
+};
+
+const cleanupR2MediaUrls = async (
+  bucket: R2BucketLike | undefined,
+  urls: string[]
+): Promise<void> => {
+  if (!bucket || urls.length === 0) return;
+  const keys = urls
+    .map(extractMediaKeyFromUrl)
+    .filter((k): k is string => Boolean(k));
+  if (keys.length === 0) return;
+  try {
+    await bucket.delete(keys);
+  } catch {
+    // Best-effort cleanup of orphaned R2 objects
   }
 };
 
@@ -823,6 +871,99 @@ export const onRequest = async (context: PagesContext): Promise<Response> => {
     }
 
     // ------------------------------------------------------------------------
+    // Media Upload & Serving Routes (Cloudflare R2 + graceful inline fallback)
+    // ------------------------------------------------------------------------
+    const mediaMatch = pathname.match(/^\/api\/media\/([^/]+)$/);
+    if (method === 'GET' && mediaMatch) {
+      const key = decodeRouteParam(mediaMatch[1]);
+      if (!key || !MEDIA_KEY_REGEX.test(key)) {
+        return json({ error: 'Mã tệp ảnh không hợp lệ.' }, 400);
+      }
+      if (!env.PHOTOS_BUCKET) {
+        return json({ error: 'Chưa cấu hình Cloudflare R2 bucket.' }, 404);
+      }
+
+      const object = await env.PHOTOS_BUCKET.get(key);
+      if (!object || !object.body) {
+        return json({ error: 'Không tìm thấy ảnh.' }, 404);
+      }
+
+      const etag = object.httpEtag;
+      if (etag && request.headers.get('If-None-Match') === etag) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            ETag: etag,
+            'Cache-Control': 'public, max-age=31536000, immutable',
+          },
+        });
+      }
+
+      const headers = new Headers();
+      headers.set(
+        'Content-Type',
+        object.httpMetadata?.contentType || 'image/jpeg'
+      );
+      headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+      headers.set('X-Content-Type-Options', 'nosniff');
+      headers.set('Referrer-Policy', 'no-referrer');
+      if (etag) {
+        headers.set('ETag', etag);
+      }
+
+      return new Response(object.body, { status: 200, headers });
+    }
+
+    if (method === 'POST' && pathname === '/api/media/upload') {
+      const auth = await requireEditorOrAdminD1(request, env);
+      if ('response' in auth) return auth.response;
+
+      const rawBuffer = await request.arrayBuffer();
+      if (!rawBuffer || rawBuffer.byteLength === 0) {
+        return json(
+          { error: 'Vui lòng gửi dữ liệu ảnh hợp lệ (JPG, PNG hoặc WEBP).' },
+          400
+        );
+      }
+      if (rawBuffer.byteLength > MAX_MEDIA_UPLOAD_BYTES) {
+        return json({ error: 'Ảnh vượt quá dung lượng tối đa 8MB.' }, 413);
+      }
+
+      const bytes = new Uint8Array(rawBuffer);
+      const detected = detectImageFormat(bytes);
+      if (!detected) {
+        return json(
+          { error: 'Định dạng ảnh không hợp lệ. Chỉ hỗ trợ JPG, PNG hoặc WEBP.' },
+          400
+        );
+      }
+
+      const key = generateMediaKey(detected.ext);
+      if (env.PHOTOS_BUCKET) {
+        await env.PHOTOS_BUCKET.put(key, bytes, {
+          httpMetadata: {
+            contentType: detected.contentType,
+            cacheControl: 'public, max-age=31536000, immutable',
+          },
+        });
+        return json({ url: `/api/media/${key}`, key }, 201);
+      }
+
+      // Graceful fallback if R2 bucket binding hasn't been added yet
+      if (bytes.byteLength > 1_000_000) {
+        return json(
+          {
+            error:
+              'Ảnh vượt quá 1MB khi chưa gắn Cloudflare R2 (PHOTOS_BUCKET). Hãy tạo bucket R2 để tải ảnh dung lượng lớn.',
+          },
+          413
+        );
+      }
+      const dataUrl = `data:${detected.contentType};base64,${bytesToBase64(bytes)}`;
+      return json({ url: dataUrl, key: null }, 201);
+    }
+
+    // ------------------------------------------------------------------------
     // Events & Photos Routes
     // ------------------------------------------------------------------------
     if (method === 'GET' && pathname === '/api/events') {
@@ -847,10 +988,18 @@ export const onRequest = async (context: PagesContext): Promise<Response> => {
       const auth = await requireAdminOnlyD1(request, env);
       if ('response' in auth) return auth.response;
 
+      const { results: existingPhotos } = await env.DB.prepare(
+        'SELECT url FROM photos'
+      ).all<{ url: string }>();
+
       await env.DB.batch([
         env.DB.prepare('DELETE FROM photos'),
         env.DB.prepare('DELETE FROM events'),
       ]);
+      await cleanupR2MediaUrls(
+        env.PHOTOS_BUCKET,
+        existingPhotos.map((p) => p.url)
+      );
       const events = await listEventsD1(env.DB);
       return json({ events });
     }
@@ -876,9 +1025,19 @@ export const onRequest = async (context: PagesContext): Promise<Response> => {
         return json({ events });
       }
 
+      const photoRow = await env.DB.prepare(
+        'SELECT url FROM photos WHERE id = ? AND event_id = ?'
+      )
+        .bind(photoId, eventId)
+        .first<{ url: string }>();
+
       await env.DB.prepare('DELETE FROM photos WHERE id = ? AND event_id = ?')
         .bind(photoId, eventId)
         .run();
+
+      if (photoRow?.url) {
+        await cleanupR2MediaUrls(env.PHOTOS_BUCKET, [photoRow.url]);
+      }
 
       const remaining = await env.DB.prepare(
         'SELECT COUNT(*) AS count FROM photos WHERE event_id = ?'
@@ -909,10 +1068,20 @@ export const onRequest = async (context: PagesContext): Promise<Response> => {
         'SELECT COUNT(*) AS count FROM events'
       ).first<{ count: number }>();
       if ((eventCount?.count ?? 0) > 1) {
+        const { results: eventPhotos } = await env.DB.prepare(
+          'SELECT url FROM photos WHERE event_id = ?'
+        )
+          .bind(eventId)
+          .all<{ url: string }>();
+
         await env.DB.batch([
           env.DB.prepare('DELETE FROM photos WHERE event_id = ?').bind(eventId),
           env.DB.prepare('DELETE FROM events WHERE id = ?').bind(eventId),
         ]);
+        await cleanupR2MediaUrls(
+          env.PHOTOS_BUCKET,
+          eventPhotos.map((p) => p.url)
+        );
       }
 
       const events = await listEventsD1(env.DB);
