@@ -155,6 +155,21 @@ export const api = {
       token
     ),
 
+  updatePhotoUrl: (
+    eventId: string,
+    photoId: string,
+    url: string,
+    token: string
+  ) =>
+    requestJson<{ events: TimelineEvent[] }>(
+      `/api/events/${encodeURIComponent(eventId)}/photos/${encodeURIComponent(photoId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ url }),
+      },
+      token
+    ),
+
   deletePhoto: (eventId: string, photoId: string, token: string) =>
     requestJson<{ events: TimelineEvent[] }>(
       `/api/events/${encodeURIComponent(eventId)}/photos/${encodeURIComponent(photoId)}`,

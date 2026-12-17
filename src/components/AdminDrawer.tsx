@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
+  Crop,
   FolderPlus,
   Image as ImageIcon,
   Link as LinkIcon,
@@ -26,6 +27,7 @@ import type { AddPhotosPayload, EventPhoto, TimelineEvent } from '../types/timel
 import { formatVietnameseDate, isSafeImageUrl } from '../utils/date';
 import { AdminAuthGate } from './AdminAuthGate';
 import { EditorManagerPanel } from './EditorManagerPanel';
+import { ImageCropModal } from './ImageCropModal';
 
 interface AdminDrawerProps {
   isOpen: boolean;
@@ -34,10 +36,20 @@ interface AdminDrawerProps {
   authToken: string | null;
   onAuthTokenChange: (token: string | null) => void;
   onAddPhotosToEvent: (payload: AddPhotosPayload) => Promise<void>;
+  onUpdatePhotoUrl: (
+    eventId: string,
+    photoId: string,
+    newUrl: string
+  ) => Promise<void>;
   onDeletePhoto: (eventId: string, photoId: string) => Promise<void>;
   onDeleteEvent: (eventId: string) => Promise<void>;
   onResetDefault: () => Promise<void>;
 }
+
+type CropTarget =
+  | { kind: 'new-file'; file: File; objectUrl: string; caption: string }
+  | { kind: 'staged'; index: number; photo: EventPhoto }
+  | { kind: 'existing'; eventId: string; photo: EventPhoto };
 
 const compressImageToBlob = (file: File): Promise<Blob> =>
   new Promise((resolve, reject) => {
@@ -86,6 +98,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
   authToken,
   onAuthTokenChange,
   onAddPhotosToEvent,
+  onUpdatePhotoUrl,
   onDeletePhoto,
   onDeleteEvent,
   onResetDefault,
@@ -106,6 +119,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
   const [saveFeedback, setSaveFeedback] = useState('');
   const [errorFeedback, setErrorFeedback] = useState('');
   const [manageDateFilter, setManageDateFilter] = useState('ALL');
+  const [cropTarget, setCropTarget] = useState<CropTarget | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -182,12 +196,101 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
     }
   };
 
+  const closeCropModal = () => {
+    if (cropTarget?.kind === 'new-file') {
+      URL.revokeObjectURL(cropTarget.objectUrl);
+    }
+    setCropTarget(null);
+  };
+
+  const uploadSingleFileAsOriginal = async (file: File, caption: string) => {
+    if (!authToken) return;
+    setUploadingFiles(true);
+    setErrorFeedback('');
+    try {
+      const blob = await compressImageToBlob(file);
+      const { url } = await api.uploadMedia(blob, authToken);
+      setStagedPhotos((prev) => [
+        ...prev,
+        {
+          id: `temp-${Date.now()}-0`,
+          url,
+          caption,
+        },
+      ]);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        handleLogout();
+        return;
+      }
+      setErrorFeedback(
+        err instanceof Error ? err.message : 'Không thể tải ảnh lên.'
+      );
+    } finally {
+      setUploadingFiles(false);
+    }
+  };
+
+  const handleConfirmCrop = async (blob: Blob) => {
+    if (!cropTarget || !authToken) return;
+    setErrorFeedback('');
+    try {
+      const { url } = await api.uploadMedia(blob, authToken);
+
+      if (cropTarget.kind === 'new-file') {
+        setStagedPhotos((prev) => [
+          ...prev,
+          {
+            id: `temp-${Date.now()}-crop`,
+            url,
+            caption: cropTarget.caption,
+          },
+        ]);
+      } else if (cropTarget.kind === 'staged') {
+        setStagedPhotos((prev) =>
+          prev.map((item, i) =>
+            i === cropTarget.index ? { ...item, url } : item
+          )
+        );
+      } else if (cropTarget.kind === 'existing') {
+        await onUpdatePhotoUrl(cropTarget.eventId, cropTarget.photo.id, url);
+        setSaveFeedback('Đã cập nhật ảnh sau khi cắt!');
+        window.setTimeout(() => setSaveFeedback(''), 3000);
+      }
+
+      closeCropModal();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        closeCropModal();
+        handleLogout();
+        return;
+      }
+      throw err;
+    }
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (!files.length || !authToken) return;
     setErrorFeedback('');
-    setUploadingFiles(true);
 
+    // Single photo selected -> open interactive darkroom crop modal right away
+    if (files.length === 1) {
+      const file = files[0];
+      const cleanName = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
+      const objectUrl = URL.createObjectURL(file);
+      setCropTarget({
+        kind: 'new-file',
+        file,
+        objectUrl,
+        caption: captionInput.trim() || cleanName || 'Khoảnh khắc sự kiện',
+      });
+      e.target.value = '';
+      return;
+    }
+
+    // Multiple photos selected -> upload batch immediately (each staged photo still has a Crop button)
+    setUploadingFiles(true);
     const processed: EventPhoto[] = [];
     try {
       for (let idx = 0; idx < files.length; idx++) {
@@ -644,18 +747,35 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                                 referrerPolicy="no-referrer"
                                 className="w-full h-20 object-cover"
                               />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setStagedPhotos((prev) =>
-                                    prev.filter((_, i) => i !== idx)
-                                  )
-                                }
-                                aria-label="Gỡ ảnh chờ"
-                                className="absolute top-1.5 right-1.5 p-1 rounded-full bg-black/75 text-white cursor-pointer"
-                              >
-                                <X className="w-3 h-3" />
-                              </button>
+                              <div className="absolute top-1.5 right-1.5 flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCropTarget({
+                                      kind: 'staged',
+                                      index: idx,
+                                      photo: item,
+                                    })
+                                  }
+                                  title="Cắt ảnh này"
+                                  aria-label="Cắt ảnh chờ"
+                                  className="p-1 rounded-full bg-black/75 hover:bg-white hover:text-zinc-950 text-white transition-colors cursor-pointer"
+                                >
+                                  <Crop className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setStagedPhotos((prev) =>
+                                      prev.filter((_, i) => i !== idx)
+                                    )
+                                  }
+                                  aria-label="Gỡ ảnh chờ"
+                                  className="p-1 rounded-full bg-black/75 hover:bg-rose-600 text-white transition-colors cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
                               <input
                                 type="text"
                                 value={item.caption}
@@ -762,14 +882,32 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                                   referrerPolicy="no-referrer"
                                   className="w-full h-full object-cover"
                                 />
-                                <button
-                                  type="button"
-                                  onClick={() => void onDeletePhoto(evt.id, photo.id)}
-                                  title="Xóa ảnh này"
-                                  className="absolute top-1.5 right-1.5 p-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white opacity-90 sm:opacity-0 group-hover:opacity-100 transition-opacity shadow-lg cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                <div className="absolute top-1.5 right-1.5 flex items-center gap-1 opacity-90 sm:opacity-0 group-hover:opacity-100 transition-opacity">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCropTarget({
+                                        kind: 'existing',
+                                        eventId: evt.id,
+                                        photo,
+                                      })
+                                    }
+                                    title="Cắt & căn chỉnh ảnh này"
+                                    aria-label="Cắt ảnh"
+                                    className="p-1.5 rounded-lg bg-black/80 hover:bg-white text-white hover:text-zinc-950 shadow-lg transition-colors cursor-pointer"
+                                  >
+                                    <Crop className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void onDeletePhoto(evt.id, photo.id)}
+                                    title="Xóa ảnh này"
+                                    aria-label="Xóa ảnh"
+                                    className="p-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-500 text-white shadow-lg cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               </div>
                             ))}
                           </div>
@@ -781,6 +919,33 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
               )}
             </div>
           </motion.aside>
+
+          {cropTarget && (
+            <ImageCropModal
+              imageSrc={
+                cropTarget.kind === 'new-file'
+                  ? cropTarget.objectUrl
+                  : cropTarget.photo.url
+              }
+              title={
+                cropTarget.kind === 'existing'
+                  ? 'Cắt lại ảnh trong kho'
+                  : 'Cắt & căn chỉnh ảnh trước khi tải lên'
+              }
+              allowSkipOriginal={cropTarget.kind === 'new-file'}
+              onCancel={closeCropModal}
+              onSkipOriginal={
+                cropTarget.kind === 'new-file'
+                  ? () => {
+                      const { file, caption } = cropTarget;
+                      closeCropModal();
+                      void uploadSingleFileAsOriginal(file, caption);
+                    }
+                  : undefined
+              }
+              onConfirm={handleConfirmCrop}
+            />
+          )}
         </>
       )}
     </AnimatePresence>

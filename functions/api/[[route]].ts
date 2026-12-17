@@ -16,6 +16,7 @@ import {
 } from '../../shared/media';
 import {
   INITIAL_EVENTS_SEED,
+  isValidPhotoUrl,
   normalizeUsername,
   validateAddPhotosPayload,
   validateUsername,
@@ -1007,6 +1008,49 @@ export const onRequest = async (context: PagesContext): Promise<Response> => {
     const photoMatch = pathname.match(
       /^\/api\/events\/([^/]+)\/photos\/([^/]+)$/
     );
+    if (method === 'PATCH' && photoMatch) {
+      const auth = await requireEditorOrAdminD1(request, env);
+      if ('response' in auth) return auth.response;
+
+      const eventId = decodeRouteParam(photoMatch[1]);
+      const photoId = decodeRouteParam(photoMatch[2]);
+      if (!eventId || !photoId) {
+        return json({ error: 'Tham số đường dẫn không hợp lệ.' }, 400);
+      }
+
+      const body = (await request.json().catch(() => null)) as Record<
+        string,
+        unknown
+      > | null;
+      if (!body || !isValidPhotoUrl(body.url)) {
+        return json({ error: 'Đường dẫn ảnh không hợp lệ.' }, 400);
+      }
+      const nextUrl = body.url.trim();
+
+      const existing = await env.DB.prepare(
+        'SELECT url FROM photos WHERE id = ? AND event_id = ?'
+      )
+        .bind(photoId, eventId)
+        .first<{ url: string }>();
+
+      if (!existing) {
+        return json({ error: 'Không tìm thấy ảnh cần cập nhật.' }, 404);
+      }
+
+      await env.DB.prepare(
+        'UPDATE photos SET url = ? WHERE id = ? AND event_id = ?'
+      )
+        .bind(nextUrl, photoId, eventId)
+        .run();
+
+      if (existing.url && existing.url !== nextUrl) {
+        await cleanupR2MediaUrls(env.PHOTOS_BUCKET, [existing.url]);
+      }
+
+      const events = await listEventsD1(env.DB);
+      return json({ events });
+    }
+
     if (method === 'DELETE' && photoMatch) {
       const auth = await requireEditorOrAdminD1(request, env);
       if ('response' in auth) return auth.response;

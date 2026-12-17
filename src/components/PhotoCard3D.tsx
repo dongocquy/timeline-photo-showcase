@@ -114,26 +114,20 @@ export const PhotoCard3D: React.FC<PhotoCard3DProps> = ({
           />
         )}
 
-        {/* Whisper-soft bottom scrim */}
+        {/* Compact bottom scrim so the photo stays unobstructed */}
         <div
-          className={`pointer-events-none absolute inset-0 bg-gradient-to-t from-black/82 via-black/15 to-transparent transition-opacity duration-400 ${
-            isHovered ? 'opacity-95' : 'opacity-70'
+          className={`pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/25 to-transparent transition-opacity duration-400 ${
+            isHovered ? 'opacity-95' : 'opacity-75'
           }`}
         />
 
-        {/* Quiet caption emerging softly at bottom */}
+        {/* Quiet small caption at bottom */}
         <motion.div
-          animate={{ y: isHovered ? 0 : 4 }}
+          animate={{ y: isHovered ? 0 : 2 }}
           transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-          className="absolute bottom-0 inset-x-0 p-5 sm:p-6"
+          className="absolute bottom-0 inset-x-0 px-4 py-3.5 sm:px-5 sm:py-4"
         >
-          <p
-            className={`font-cinema-display text-white leading-snug drop-shadow-[0_2px_14px_rgba(0,0,0,0.75)] ${
-              featured
-                ? 'text-xl sm:text-2xl lg:text-[1.75rem] line-clamp-2'
-                : 'text-base sm:text-lg line-clamp-2'
-            }`}
-          >
+          <p className="text-xs sm:text-[13px] font-medium text-white/90 leading-snug line-clamp-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
             {photo.caption || event.title}
           </p>
         </motion.div>

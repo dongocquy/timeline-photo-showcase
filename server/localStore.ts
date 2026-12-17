@@ -254,6 +254,39 @@ export const localStore = {
     return { events: db.events, targetEventId };
   },
 
+  updatePhotoUrl(
+    eventId: string,
+    photoId: string,
+    newUrl: string
+  ): { ok: true; events: SharedEvent[] } | { ok: false; error: string } {
+    const db = ensureDbFile();
+    let oldUrl: string | null = null;
+    let found = false;
+
+    db.events = db.events.map((evt) => {
+      if (evt.id !== eventId) return evt;
+      return {
+        ...evt,
+        photos: evt.photos.map((p) => {
+          if (p.id !== photoId) return p;
+          found = true;
+          oldUrl = p.url;
+          return { ...p, url: newUrl };
+        }),
+      };
+    });
+
+    if (!found) {
+      return { ok: false, error: 'Không tìm thấy ảnh cần cập nhật.' };
+    }
+
+    writeDb(db);
+    if (oldUrl && oldUrl !== newUrl) {
+      cleanupRemovedPhotoUrls([oldUrl]);
+    }
+    return { ok: true, events: db.events };
+  },
+
   deletePhoto(eventId: string, photoId: string): SharedEvent[] {
     const db = ensureDbFile();
     const removedUrls: string[] = [];

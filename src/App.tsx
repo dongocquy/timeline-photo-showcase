@@ -164,6 +164,28 @@ export default function App() {
     }
   };
 
+  const handleUpdatePhotoUrl = async (
+    eventId: string,
+    photoId: string,
+    newUrl: string
+  ) => {
+    if (!authToken) {
+      throw new ApiError('Vui lòng xác thực OTP trước khi chỉnh sửa ảnh.', 401);
+    }
+    try {
+      const { events: updated } = await api.updatePhotoUrl(
+        eventId,
+        photoId,
+        newUrl,
+        authToken
+      );
+      setEvents(sortEventsAscending(updated));
+      setNoticeBanner('');
+    } catch (err) {
+      handleApiError(err);
+    }
+  };
+
   const handleDeletePhoto = async (eventId: string, photoId: string) => {
     if (!authToken) return;
     try {
@@ -482,6 +504,7 @@ export default function App() {
         authToken={authToken}
         onAuthTokenChange={setAuthToken}
         onAddPhotosToEvent={handleAddPhotosToEvent}
+        onUpdatePhotoUrl={handleUpdatePhotoUrl}
         onDeletePhoto={handleDeletePhoto}
         onDeleteEvent={handleDeleteEvent}
         onResetDefault={handleResetDefault}

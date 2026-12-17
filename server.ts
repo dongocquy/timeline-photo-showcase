@@ -17,6 +17,7 @@ import {
   MEDIA_KEY_REGEX,
 } from './shared/media.ts';
 import {
+  isValidPhotoUrl,
   validateAddPhotosPayload,
   validateUsername,
   type PublicUser,
@@ -528,6 +529,27 @@ async function startServer(): Promise<void> {
 
       const result = localStore.addPhotosToEvent(parsed.data);
       res.status(201).json(result);
+    }
+  );
+
+  app.patch(
+    '/api/events/:eventId/photos/:photoId',
+    requireEditorOrAdmin,
+    (req: Request, res: Response) => {
+      const eventId = String(req.params.eventId || '');
+      const photoId = String(req.params.photoId || '');
+      const rawUrl = req.body?.url;
+      if (!isValidPhotoUrl(rawUrl)) {
+        res.status(400).json({ error: 'Đường dẫn ảnh không hợp lệ.' });
+        return;
+      }
+
+      const result = localStore.updatePhotoUrl(eventId, photoId, rawUrl.trim());
+      if (!result.ok) {
+        res.status(404).json({ error: result.error });
+        return;
+      }
+      res.json({ events: result.events });
     }
   );
 

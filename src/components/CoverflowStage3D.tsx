@@ -136,11 +136,11 @@ export const CoverflowStage3D: React.FC<CoverflowStage3DProps> = ({
                 />
               )}
 
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
 
               {isCenter && (
-                <div className="absolute bottom-6 inset-x-6 sm:inset-x-9">
-                  <p className="font-cinema-display text-lg sm:text-2xl text-white leading-snug line-clamp-2 drop-shadow">
+                <div className="absolute bottom-4 inset-x-5 sm:inset-x-7">
+                  <p className="text-xs sm:text-[13px] font-medium text-white/90 leading-snug line-clamp-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
                     {photo.caption || event.title}
                   </p>
                 </div>

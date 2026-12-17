@@ -125,9 +125,9 @@ export const CinemaReelStage: React.FC<CinemaReelStageProps> = ({
       <div className="pointer-events-none absolute inset-0 cinema-vignette" />
       <div className="pointer-events-none absolute inset-0 cinema-film-grain opacity-[0.045] mix-blend-overlay" />
 
-      {/* Top & bottom gentle gradients so text floats effortlessly over any image */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-36 bg-gradient-to-b from-black/65 via-black/25 to-transparent" />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[44vh] bg-gradient-to-t from-black/88 via-black/38 to-transparent" />
+      {/* Top & bottom gentle gradients so controls and small caption stay readable without covering the photo */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 via-black/20 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-32 sm:h-36 bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
 
       {/* Whisper-quiet hover chevrons (invisible until cursor approaches) */}
       {photos.length > 1 && (
@@ -158,33 +158,43 @@ export const CinemaReelStage: React.FC<CinemaReelStageProps> = ({
         </>
       )}
 
-      {/* Floating Editorial Story Caption + iOS Progress Dots above the Bottom Pill */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-24 sm:bottom-24 z-20 px-6 sm:px-12 lg:px-16">
-        <div className="max-w-5xl mx-auto flex flex-col items-center text-center">
+      {/* Compact single-line small caption + iOS Progress Dots above the Bottom Pill */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-20 sm:bottom-[86px] z-20 px-6 sm:px-12 lg:px-16">
+        <div className="max-w-3xl mx-auto flex flex-col items-center text-center">
           <AnimatePresence mode="wait">
-            <motion.div
-              key={`story-${event.id}-${currentPhoto.id}`}
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-              className="space-y-2"
-            >
-              <p className="text-xs sm:text-[13px] font-medium tracking-wide text-white/75">
-                {formatVietnameseDate(event.date)}
-                <span className="mx-2 text-white/40">·</span>
-                <span>{event.title}</span>
-              </p>
+            {(() => {
+              const trimmedCaption = (currentPhoto.caption || '').trim();
+              const trimmedTitle = event.title.trim();
+              const displayLabel =
+                trimmedCaption &&
+                trimmedCaption.toLowerCase() !== trimmedTitle.toLowerCase()
+                  ? trimmedCaption
+                  : trimmedTitle;
 
-              <h1 className="font-cinema-display text-2xl sm:text-4xl lg:text-[2.75rem] font-semibold text-white leading-[1.18] max-w-3xl mx-auto drop-shadow-[0_6px_28px_rgba(0,0,0,0.65)]">
-                {currentPhoto.caption || event.title}
-              </h1>
-            </motion.div>
+              return (
+                <motion.p
+                  key={`story-${event.id}-${currentPhoto.id}`}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                  className="text-xs sm:text-[13px] font-medium tracking-wide text-white/85 max-w-2xl mx-auto line-clamp-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]"
+                >
+                  <span>{formatVietnameseDate(event.date)}</span>
+                  {displayLabel && (
+                    <>
+                      <span className="mx-2 text-white/40">·</span>
+                      <span>{displayLabel}</span>
+                    </>
+                  )}
+                </motion.p>
+              );
+            })()}
           </AnimatePresence>
 
           {/* Apple-style minimalist progress pills + tiny quiet Play/Pause glyph */}
           {photos.length > 1 && (
-            <div className="pointer-events-auto mt-5 flex items-center gap-3">
+            <div className="pointer-events-auto mt-2.5 flex items-center gap-3">
               <button
                 type="button"
                 aria-label={isPlaying ? 'Tạm dừng' : 'Phát'}

@@ -198,8 +198,8 @@ export const FullscreenLightbox: React.FC<FullscreenLightboxProps> = ({
               />
             </div>
 
-            <p className="mt-4 text-center font-cinema-display text-white/95 text-base sm:text-xl max-w-2xl px-4">
-              {currentPhoto.caption}
+            <p className="mt-3 text-center text-xs sm:text-sm font-medium text-white/85 max-w-2xl px-4">
+              {currentPhoto.caption || event.title}
             </p>
           </motion.div>
         </AnimatePresence>
